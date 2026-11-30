@@ -46,7 +46,11 @@ import * as BoardService from "./BoardService.ts";
 import * as BoardStore from "./BoardStore.ts";
 
 const projectId = ProjectId.make("project-1");
-const model = { instanceId: ProviderInstanceId.make("claude"), model: "sonnet" };
+const model = {
+  instanceId: ProviderInstanceId.make("claude"),
+  model: "sonnet",
+  options: [{ id: "effort", value: "max" }],
+};
 const user = { kind: "user" } as const;
 const isBoardError = Schema.is(BoardError);
 
@@ -330,6 +334,8 @@ it.effect("a manager's delegated task runs, then comes back to that manager for 
       );
       const leadThread = threadOf(started, parent?.id)!;
       const [leadLaunch] = yield* Ref.get(harness.launches);
+      // The agent's model and effort start its thread.
+      assert.deepEqual(leadLaunch?.modelSelection, model);
       const prompt = leadLaunch?.initialMessage?.text ?? "";
       assert.include(prompt, "Acme");
       assert.include(prompt, "Ship the best widgets.");
