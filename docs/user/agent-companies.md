@@ -47,8 +47,10 @@ one full interval after the import.
 **Org chart** draws the company top-down, from the CEO through each manager to their reports,
 with a face for every employee (pick another in their editor). Use **Add employee** or the
 add-report button on any person to hire under them. Each employee has a role, a department, a
-manager, skills, a model, permissions, and standing instructions. Pause an employee to keep
-their tasks without starting them.
+manager, skills, a model and effort level, permissions, and standing instructions. A new
+employee starts on their manager's model and effort. Changing either applies to the threads
+the employee starts from then on; a task already in progress keeps the settings its thread
+started with. Pause an employee to keep their tasks without starting them.
 
 ## Departments
 

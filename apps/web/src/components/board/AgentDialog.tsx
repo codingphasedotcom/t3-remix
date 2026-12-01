@@ -12,6 +12,7 @@ import type {
   ProviderInstanceId,
   RuntimeMode,
 } from "@t3tools/contracts";
+import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { CrownIcon, UserRoundIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -23,6 +24,7 @@ import { useProjects } from "../../state/entities";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
+import { TraitsPicker } from "../chat/TraitsPicker";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTasksSettings.logic";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -130,24 +132,45 @@ export function ModelField(props: {
   const activeInstanceId =
     selection?.instanceId ?? choices.instanceEntries[0]?.instanceId ?? ("" as ProviderInstanceId);
   const activeModel = selection?.model ?? "";
+  const activeEntry =
+    choices.instanceEntries.find((entry) => entry.instanceId === activeInstanceId) ?? null;
   return (
-    <ProviderModelPicker
-      environmentId={props.environmentId}
-      disabled={props.disabled ?? false}
-      activeInstanceId={activeInstanceId}
-      model={activeModel}
-      lockedProvider={null}
-      instanceEntries={choices.instanceEntries}
-      modelOptionsByInstance={getCustomModelOptionsByInstance(
-        choices.settings,
-        choices.providers,
-        activeInstanceId,
-        activeModel,
-      )}
-      isComposerOwned={false}
-      triggerClassName="min-w-0 max-w-none shrink-0"
-      onInstanceModelChange={(instanceId, model) => props.onChange({ instanceId, model })}
-    />
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <ProviderModelPicker
+        environmentId={props.environmentId}
+        disabled={props.disabled ?? false}
+        activeInstanceId={activeInstanceId}
+        model={activeModel}
+        lockedProvider={null}
+        instanceEntries={choices.instanceEntries}
+        modelOptionsByInstance={getCustomModelOptionsByInstance(
+          choices.settings,
+          choices.providers,
+          activeInstanceId,
+          activeModel,
+        )}
+        isComposerOwned={false}
+        triggerClassName="min-w-0 max-w-none shrink-0"
+        onInstanceModelChange={(instanceId, model) =>
+          props.onChange(pickModelSelection(selection, instanceId, model))
+        }
+      />
+      {selection !== null && activeEntry !== null ? (
+        <TraitsPicker
+          provider={activeEntry.driverKind}
+          instanceId={selection.instanceId}
+          models={activeEntry.models}
+          model={selection.model}
+          modelOptions={selection.options ?? []}
+          allowPromptInjectedEffort={false}
+          disabled={props.disabled ?? false}
+          triggerClassName="min-w-0 max-w-none shrink-0"
+          onModelOptionsChange={(options) =>
+            props.onChange(createModelSelection(selection.instanceId, selection.model, options))
+          }
+        />
+      ) : null}
+    </div>
   );
 }
 
