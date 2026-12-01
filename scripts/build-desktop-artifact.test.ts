@@ -607,6 +607,30 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  // Skipping signing leaves Electron's stale linker signature, which Gatekeeper calls "damaged".
+  it.effect("ad hoc signs unsigned macOS builds", () =>
+    Effect.gen(function* () {
+      const unsigned = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.1.0",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      const signed = yield* createBuildConfig("mac", "dmg", "0.1.0", true, false, undefined, {
+        entitlementsPath: "/tmp/entitlements.mac.plist",
+        provisioningProfilePath: "/tmp/t3code.provisionprofile",
+      });
+
+      assert.nestedPropertyVal(unsigned, "mac.identity", "-");
+      assert.nestedPropertyVal(unsigned, "mac.hardenedRuntime", false);
+      assert.notNestedProperty(signed, "mac.identity");
+      assert.notNestedProperty(signed, "mac.hardenedRuntime");
+    }),
+  );
+
   it.effect("declares Calendar access for hosted commands in macOS builds", () =>
     Effect.gen(function* () {
       for (const version of ["0.1.0", "0.1.1-nightly.20261019.1"]) {
