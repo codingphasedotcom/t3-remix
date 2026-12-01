@@ -322,18 +322,48 @@ export type BoardSettings = typeof BoardSettings.Type;
 
 const BoardRoutineEveryDays = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 365 }));
 
-/** A task the board creates on a schedule, such as a weekly review. */
+const BoardWeekday = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 })).annotate({
+  description: "0 is Sunday, 6 is Saturday.",
+});
+
+/**
+ * What adds a routine's task. Scheduled routines run at `nextRunAt`'s time of day in the server's
+ * time zone; a webhook routine runs on each request to its URL.
+ */
+export const BoardRoutineSchedule = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("every"), days: BoardRoutineEveryDays }),
+  Schema.Struct({
+    type: Schema.Literal("weekdays"),
+    weekdays: Schema.Array(BoardWeekday).check(Schema.isMinLength(1)),
+  }),
+  Schema.Struct({ type: Schema.Literal("webhook") }),
+]);
+export type BoardRoutineSchedule = typeof BoardRoutineSchedule.Type;
+
+/** A webhook routine's address. `url` is its T3 Connect address, when the server has one. */
+export const BoardRoutineWebhook = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  url: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type BoardRoutineWebhook = typeof BoardRoutineWebhook.Type;
+
+/** A task the board creates on a schedule, such as a weekly review, or when a webhook calls. */
 export const BoardRoutine = Schema.Struct({
   id: BoardRoutineId,
   companyId: BoardCompanyId,
-  title: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString.annotate({
+    description:
+      "A webhook routine can fill in {{body.path}}, {{headers.name}}, or {{query.name}}.",
+  }),
   description: Schema.String,
   assigneeAgentId: Schema.NullOr(BoardAgentId),
   assignedToUser: AssignedToUser,
-  everyDays: BoardRoutineEveryDays,
-  nextRunAt: IsoDateTime,
+  schedule: BoardRoutineSchedule,
+  /** Null for a webhook routine. */
+  nextRunAt: Schema.NullOr(IsoDateTime),
+  webhook: Schema.NullOr(BoardRoutineWebhook),
   enabled: Schema.Boolean,
-  /** The latest task it created; a new one waits until that one is done. */
+  /** The latest task it created; a new one waits until that one is done. A webhook call adds a comment to it instead. */
   lastTaskId: Schema.NullOr(BoardTaskId),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -776,7 +806,12 @@ export const BoardCompanyFile = Schema.Struct({
       description: Schema.String,
       assigneeAgentId: Schema.NullOr(TrimmedNonEmptyString),
       assignedToUser: Schema.Boolean,
-      everyDays: BoardRoutineEveryDays,
+      everyDays: Schema.optional(BoardRoutineEveryDays).annotate({
+        description: "Written for every-N-days routines, so older versions can import them.",
+      }),
+      schedule: Schema.optional(BoardRoutineSchedule).annotate({
+        description: "Files from before schedules repeat every `everyDays` days.",
+      }),
       enabled: Schema.Boolean,
     }),
   ),
@@ -848,9 +883,14 @@ export const BoardRoutineUpsertInput = Schema.Struct({
   description: Schema.String,
   assigneeAgentId: Schema.NullOr(BoardAgentId),
   assignedToUser: Schema.optional(Schema.Boolean),
-  everyDays: BoardRoutineEveryDays,
-  nextRunAt: IsoDateTime.annotate({ description: "When it next creates a task." }),
+  schedule: BoardRoutineSchedule,
+  nextRunAt: Schema.optional(IsoDateTime).annotate({
+    description: "When a scheduled routine next creates a task. Required unless it is a webhook.",
+  }),
   enabled: Schema.Boolean,
+  newWebhookUrl: Schema.optional(Schema.Boolean).annotate({
+    description: "Give a webhook routine a new URL; the old one stops working.",
+  }),
 });
 export type BoardRoutineUpsertInput = typeof BoardRoutineUpsertInput.Type;
 

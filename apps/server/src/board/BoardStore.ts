@@ -41,11 +41,13 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { DEFAULT_DEPARTMENT_NAMES } from "./boardOrg.ts";
+import { routineHookPath } from "./boardRoutineHook.ts";
 
 /** A card plus the fields only the server reads. */
 export interface StoredTask {
@@ -152,6 +154,8 @@ export class BoardStore extends Context.Service<
   BoardStore,
   {
     readonly newId: (prefix: string) => Effect.Effect<string>;
+    /** `bytes` random bytes as hex, for tokens. */
+    readonly newSecret: (bytes: number) => Effect.Effect<string>;
     readonly now: Effect.Effect<string>;
 
     readonly listCompanySummaries: () => StoreEffect<ReadonlyArray<BoardCompanySummary>>;
@@ -235,7 +239,12 @@ export class BoardStore extends Context.Service<
     readonly getRoutine: (id: BoardRoutineId) => StoreEffect<BoardRoutine | null>;
     readonly upsertRoutine: (routine: BoardRoutine) => StoreEffect<void>;
     readonly deleteRoutine: (id: BoardRoutineId) => StoreEffect<void>;
-    /** Enabled routines, in every company, whose next run is at or before `at`. */
+    readonly setRoutineWebhookToken: (
+      id: BoardRoutineId,
+      token: string | null,
+    ) => StoreEffect<void>;
+    readonly routineWebhookToken: (id: BoardRoutineId) => StoreEffect<string | null>;
+    /** Enabled scheduled routines, in every company, whose next run is at or before `at`. */
     readonly listDueRoutines: (at: string) => StoreEffect<ReadonlyArray<BoardRoutine>>;
     readonly listWorkLinks: (taskId: BoardTaskId) => StoreEffect<ReadonlyArray<BoardWorkLink>>;
     /** Every link on the company's tasks, oldest first. */
@@ -502,6 +511,9 @@ interface RoutineRow {
   readonly assignee_agent_id: string | null;
   readonly assigned_to_user: number;
   readonly every_days: number;
+  readonly schedule_type: string;
+  readonly weekdays: string | null;
+  readonly webhook_token: string | null;
   readonly next_run_at: string;
   readonly enabled: number;
   readonly last_task_id: string | null;
@@ -517,8 +529,18 @@ const toRoutine = (row: RoutineRow) =>
     description: row.description,
     assigneeAgentId: row.assignee_agent_id,
     assignedToUser: row.assigned_to_user === 1,
-    everyDays: row.every_days,
-    nextRunAt: row.next_run_at,
+    schedule:
+      row.schedule_type === "webhook"
+        ? { type: "webhook" }
+        : row.schedule_type === "weekdays"
+          ? { type: "weekdays", weekdays: (row.weekdays ?? "").split(",").map(Number) }
+          : { type: "every", days: row.every_days },
+    nextRunAt: row.schedule_type === "webhook" ? null : row.next_run_at,
+    // The service adds the T3 Connect address, which the store doesn't know.
+    webhook:
+      row.webhook_token === null
+        ? null
+        : { path: routineHookPath(row.routine_id, row.webhook_token), url: null },
     enabled: row.enabled === 1,
     lastTaskId: row.last_task_id,
     createdAt: row.created_at,
@@ -839,8 +861,14 @@ const make = Effect.gen(function* () {
     )
   `;
   yield* sql`CREATE INDEX IF NOT EXISTS idx_board_routines_due ON board_routines(enabled, next_run_at)`;
-  if (!(yield* columns("board_routines")).has("assigned_to_user")) {
+  const routineColumns = yield* columns("board_routines");
+  if (!routineColumns.has("assigned_to_user")) {
     yield* sql`ALTER TABLE board_routines ADD COLUMN assigned_to_user INTEGER NOT NULL DEFAULT 0`;
+  }
+  if (!routineColumns.has("schedule_type")) {
+    yield* sql`ALTER TABLE board_routines ADD COLUMN schedule_type TEXT NOT NULL DEFAULT 'every'`;
+    yield* sql`ALTER TABLE board_routines ADD COLUMN weekdays TEXT`;
+    yield* sql`ALTER TABLE board_routines ADD COLUMN webhook_token TEXT`;
   }
   yield* sql`
     CREATE TABLE IF NOT EXISTS board_company_settings (
@@ -863,6 +891,8 @@ const make = Effect.gen(function* () {
 
   const newId: BoardStore["Service"]["newId"] = (prefix) =>
     random.uuidV4().pipe(Effect.map((uuid) => `${prefix}:${uuid}`));
+  const newSecret: BoardStore["Service"]["newSecret"] = (bytes) =>
+    random.randomBytes(bytes).pipe(Effect.map(Hex.encode));
   const now = DateTime.now.pipe(Effect.map((value) => DateTime.formatIso(value)));
 
   // Companies made before departments get the default set, with the CEO in Executive and
@@ -1645,16 +1675,21 @@ const make = Effect.gen(function* () {
     failWith("Could not read the routine."),
   );
 
-  const upsertRoutine: BoardStore["Service"]["upsertRoutine"] = (routine) =>
-    sql`
+  // Saving a routine keeps its webhook token; setRoutineWebhookToken changes it.
+  const upsertRoutine: BoardStore["Service"]["upsertRoutine"] = (routine) => {
+    const { schedule } = routine;
+    return sql`
       INSERT INTO board_routines (
         routine_id, company_id, title, description, assignee_agent_id, assigned_to_user,
-        every_days, next_run_at, enabled, last_task_id, created_at, updated_at
+        every_days, schedule_type, weekdays, next_run_at, enabled, last_task_id, created_at,
+        updated_at
       )
       VALUES (
         ${routine.id}, ${routine.companyId}, ${routine.title}, ${routine.description},
-        ${routine.assigneeAgentId}, ${routine.assignedToUser ? 1 : 0}, ${routine.everyDays},
-        ${routine.nextRunAt},
+        ${routine.assigneeAgentId}, ${routine.assignedToUser ? 1 : 0},
+        ${schedule.type === "every" ? schedule.days : 7}, ${schedule.type},
+        ${schedule.type === "weekdays" ? schedule.weekdays.join(",") : null},
+        ${routine.nextRunAt ?? routine.updatedAt},
         ${routine.enabled ? 1 : 0}, ${routine.lastTaskId}, ${routine.createdAt}, ${routine.updatedAt}
       )
       ON CONFLICT (routine_id) DO UPDATE SET
@@ -1663,11 +1698,29 @@ const make = Effect.gen(function* () {
         assignee_agent_id = excluded.assignee_agent_id,
         assigned_to_user = excluded.assigned_to_user,
         every_days = excluded.every_days,
+        schedule_type = excluded.schedule_type,
+        weekdays = excluded.weekdays,
         next_run_at = excluded.next_run_at,
         enabled = excluded.enabled,
         last_task_id = excluded.last_task_id,
         updated_at = excluded.updated_at
     `.pipe(Effect.asVoid, failWith("Could not save the routine."));
+  };
+
+  const setRoutineWebhookToken: BoardStore["Service"]["setRoutineWebhookToken"] = (id, token) =>
+    sql`UPDATE board_routines SET webhook_token = ${token} WHERE routine_id = ${id}`.pipe(
+      Effect.asVoid,
+      failWith("Could not save the routine."),
+    );
+
+  const routineWebhookToken: BoardStore["Service"]["routineWebhookToken"] = Effect.fn(
+    "BoardStore.routineWebhookToken",
+  )(function* (id) {
+    const rows = yield* sql<{ readonly webhook_token: string | null }>`
+      SELECT webhook_token FROM board_routines WHERE routine_id = ${id}
+    `;
+    return rows[0]?.webhook_token ?? null;
+  }, failWith("Could not read the routine."));
 
   const deleteRoutine: BoardStore["Service"]["deleteRoutine"] = (id) =>
     sql`DELETE FROM board_routines WHERE routine_id = ${id}`.pipe(
@@ -1679,7 +1732,8 @@ const make = Effect.gen(function* () {
     "BoardStore.listDueRoutines",
   )(function* (at) {
     const rows = yield* sql<RoutineRow>`
-      SELECT * FROM board_routines WHERE enabled = 1 AND next_run_at <= ${at}
+      SELECT * FROM board_routines
+      WHERE enabled = 1 AND schedule_type != 'webhook' AND next_run_at <= ${at}
       ORDER BY next_run_at, rowid
     `;
     return yield* Effect.forEach(rows, toRoutine);
@@ -2150,6 +2204,7 @@ const make = Effect.gen(function* () {
 
   return BoardStore.of({
     newId,
+    newSecret,
     now,
     listCompanySummaries,
     getCompany,
@@ -2208,6 +2263,8 @@ const make = Effect.gen(function* () {
     getRoutine,
     upsertRoutine,
     deleteRoutine,
+    setRoutineWebhookToken,
+    routineWebhookToken,
     listDueRoutines,
     listWorkLinks,
     listCompanyWorkLinks,

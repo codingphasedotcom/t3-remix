@@ -2,14 +2,20 @@ import type {
   BoardAgentId,
   BoardRoutine,
   BoardRoutineId,
+  BoardRoutineSchedule,
+  BoardRoutineWebhook,
   BoardSnapshot,
   BoardTaskId,
+  EnvironmentId,
 } from "@t3tools/contracts";
-import { PencilIcon, PlayIcon, PlusIcon, RepeatIcon, Trash2Icon } from "lucide-react";
+import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
+import { CopyIcon, PencilIcon, PlayIcon, PlusIcon, RepeatIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
+import { useEnvironmentHttpBaseUrl } from "../../state/environments";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import {
@@ -27,6 +33,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { AgentName, YouName } from "./AgentAvatar";
 import { AgentSelect } from "./AgentSelect";
 import type { RunBoardCommand } from "./BoardPage";
@@ -34,8 +41,12 @@ import {
   agentById,
   boardStatusLabel,
   localDateTimeInput,
+  nextTimeOfDay,
   repeatLabel,
   ROUTINE_REPEATS,
+  scheduleLabel,
+  WEEKDAY_NAMES,
+  WORKDAYS,
 } from "./board.logic";
 import {
   REMIX_CARD,
@@ -54,26 +65,69 @@ interface RoutineDraft {
   readonly description: string;
   readonly assigneeAgentId: BoardAgentId | null;
   readonly assignedToUser: boolean;
+  readonly repeat: BoardRoutineSchedule["type"];
   readonly everyDays: number;
-  /** A `datetime-local` value in the viewer's time zone. */
+  readonly weekdays: ReadonlyArray<number>;
+  /** A `datetime-local` value in the viewer's time zone, for every-N-days routines. */
   readonly nextRun: string;
+  /** HH:MM in the viewer's time zone, for weekday routines. */
+  readonly time: string;
   readonly enabled: boolean;
+  readonly webhook: BoardRoutineWebhook | null;
 }
 
+const pad = (value: number) => String(value).padStart(2, "0");
+
 function draftFromRoutine(routine: BoardRoutine): RoutineDraft {
+  const next = routine.nextRunAt === null ? null : new Date(routine.nextRunAt);
+  const { schedule } = routine;
   return {
     id: routine.id,
     title: routine.title,
     description: routine.description,
     assigneeAgentId: routine.assigneeAgentId,
     assignedToUser: routine.assignedToUser,
-    everyDays: routine.everyDays,
-    nextRun: localDateTimeInput(new Date(routine.nextRunAt)),
+    repeat: schedule.type,
+    everyDays: schedule.type === "every" ? schedule.days : 7,
+    weekdays: schedule.type === "weekdays" ? schedule.weekdays : WORKDAYS,
+    nextRun: localDateTimeInput(next ?? tomorrowAtNine()),
+    time: next === null ? "09:00" : `${pad(next.getHours())}:${pad(next.getMinutes())}`,
     enabled: routine.enabled,
+    webhook: routine.webhook,
   };
 }
 
+// New routines start tomorrow at 9:00, a typical time for a recurring check-in.
+function tomorrowAtNine(): Date {
+  const start = new Date();
+  start.setDate(start.getDate() + 1);
+  start.setHours(9, 0, 0, 0);
+  return start;
+}
+
+function draftSchedule(draft: RoutineDraft): {
+  readonly schedule: BoardRoutineSchedule;
+  readonly nextRunAt?: string;
+} {
+  switch (draft.repeat) {
+    case "webhook":
+      return { schedule: { type: "webhook" } };
+    case "weekdays":
+      return {
+        schedule: { type: "weekdays", weekdays: draft.weekdays },
+        // The server moves this to the first listed weekday.
+        nextRunAt: nextTimeOfDay(draft.time).toISOString(),
+      };
+    case "every":
+      return {
+        schedule: { type: "every", days: draft.everyDays },
+        nextRunAt: new Date(draft.nextRun).toISOString(),
+      };
+  }
+}
+
 export function RoutinesView(props: {
+  readonly environmentId: EnvironmentId;
   readonly snapshot: BoardSnapshot;
   readonly canOperate: boolean;
   readonly runCommand: RunBoardCommand;
@@ -94,8 +148,8 @@ export function RoutinesView(props: {
         description: routine.description,
         assigneeAgentId: routine.assigneeAgentId,
         assignedToUser: routine.assignedToUser,
-        everyDays: routine.everyDays,
-        nextRunAt: routine.nextRunAt,
+        schedule: routine.schedule,
+        ...(routine.nextRunAt === null ? {} : { nextRunAt: routine.nextRunAt }),
         enabled: changes.enabled ?? routine.enabled,
       },
     });
@@ -107,22 +161,20 @@ export function RoutinesView(props: {
     if (confirmed) await props.runCommand({ type: "routine.delete", id: routine.id });
   };
 
-  // New routines start tomorrow at 9:00, a typical time for a recurring check-in.
-  const newDraft = (): RoutineDraft => {
-    const start = new Date();
-    start.setDate(start.getDate() + 1);
-    start.setHours(9, 0, 0, 0);
-    return {
-      id: null,
-      title: "",
-      description: "",
-      assigneeAgentId: company.ceoAgentId,
-      assignedToUser: false,
-      everyDays: 7,
-      nextRun: localDateTimeInput(start),
-      enabled: true,
-    };
-  };
+  const newDraft = (): RoutineDraft => ({
+    id: null,
+    title: "",
+    description: "",
+    assigneeAgentId: company.ceoAgentId,
+    assignedToUser: false,
+    repeat: "every",
+    everyDays: 7,
+    weekdays: WORKDAYS,
+    nextRun: localDateTimeInput(tomorrowAtNine()),
+    time: "09:00",
+    enabled: true,
+    webhook: null,
+  });
 
   return (
     <ScrollArea className="min-h-0 flex-1">
@@ -132,7 +184,7 @@ export function RoutinesView(props: {
             icon={<RepeatIcon />}
             tone="teal"
             title={<RemixTitle>Routines</RemixTitle>}
-            description="A routine adds a task on a schedule, such as a weekly review. If the last one is still open, it waits for the next turn instead of adding another."
+            description="A routine adds a task on a schedule, such as a weekly review, or when another service calls its webhook. If the last one is still open, it waits for the next turn instead of adding another."
             actions={
               <RemixButton
                 variant="go"
@@ -174,15 +226,17 @@ export function RoutinesView(props: {
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="text-sm leading-snug font-semibold">{routine.title}</span>
                   <span className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs text-(--remix-text-muted)">
-                    {repeatLabel(routine.everyDays)} ·{" "}
+                    {scheduleLabel(routine.schedule)} ·{" "}
                     {routine.assignedToUser ? (
                       <YouName />
                     ) : assignee !== null ? (
                       <AgentName agent={assignee} />
                     ) : (
                       "Ideas, unassigned"
-                    )}{" "}
-                    · next {new Date(routine.nextRunAt).toLocaleString()}
+                    )}
+                    {routine.nextRunAt !== null ? (
+                      <> · next {new Date(routine.nextRunAt).toLocaleString()}</>
+                    ) : null}
                   </span>
                   {routine.description ? (
                     <p className="line-clamp-2 whitespace-pre-wrap text-xs text-(--remix-text-muted)">
@@ -210,14 +264,22 @@ export function RoutinesView(props: {
                   </span>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  <RemixButton
-                    size="sm"
-                    disabled={!props.canOperate}
-                    onClick={() => void props.runCommand({ type: "routine.run", id: routine.id })}
-                  >
-                    <PlayIcon />
-                    Run now
-                  </RemixButton>
+                  {routine.webhook !== null ? (
+                    <CopyWebhookButton
+                      environmentId={props.environmentId}
+                      webhook={routine.webhook}
+                      title={routine.title}
+                    />
+                  ) : (
+                    <RemixButton
+                      size="sm"
+                      disabled={!props.canOperate}
+                      onClick={() => void props.runCommand({ type: "routine.run", id: routine.id })}
+                    >
+                      <PlayIcon />
+                      Run now
+                    </RemixButton>
+                  )}
                   <Switch
                     aria-label={`${routine.enabled ? "Pause" : "Resume"} ${routine.title}`}
                     checked={routine.enabled}
@@ -257,10 +319,11 @@ export function RoutinesView(props: {
         <DialogPopup className="max-w-xl">
           {draft !== null ? (
             <RoutineForm
+              environmentId={props.environmentId}
               draft={draft}
               snapshot={snapshot}
               onClose={() => setDraft(null)}
-              onSave={async (next) => {
+              onSave={async (next, options) => {
                 const saved = await props.runCommand({
                   type: "routine.upsert",
                   routine: {
@@ -270,12 +333,19 @@ export function RoutinesView(props: {
                     description: next.description,
                     assigneeAgentId: next.assigneeAgentId,
                     assignedToUser: next.assignedToUser,
-                    everyDays: next.everyDays,
-                    nextRunAt: new Date(next.nextRun).toISOString(),
+                    ...draftSchedule(next),
                     enabled: next.enabled,
+                    ...(options?.newWebhookUrl ? { newWebhookUrl: true } : {}),
                   },
                 });
-                if (saved !== null) setDraft(null);
+                const routine = saved?.routine;
+                if (routine === undefined) return;
+                // A new webhook routine stays open so its URL can be copied right away.
+                if (routine.webhook !== null && (next.webhook === null || options?.newWebhookUrl)) {
+                  setDraft(draftFromRoutine(routine));
+                } else {
+                  setDraft(null);
+                }
               }}
             />
           ) : null}
@@ -285,18 +355,41 @@ export function RoutinesView(props: {
   );
 }
 
+const repeatValue = (draft: RoutineDraft) =>
+  draft.repeat === "every" ? `every:${draft.everyDays}` : draft.repeat;
+
 function RoutineForm(props: {
+  readonly environmentId: EnvironmentId;
   readonly draft: RoutineDraft;
   readonly snapshot: BoardSnapshot;
   readonly onClose: () => void;
-  readonly onSave: (draft: RoutineDraft) => Promise<void>;
+  readonly onSave: (
+    draft: RoutineDraft,
+    options?: { readonly newWebhookUrl?: boolean },
+  ) => Promise<void>;
 }) {
   const [draft, setDraft] = useState(props.draft);
   const [saving, setSaving] = useState(false);
   const repeats = ROUTINE_REPEATS.includes(draft.everyDays)
     ? ROUTINE_REPEATS
     : [...ROUTINE_REPEATS, draft.everyDays];
-  const validTime = !Number.isNaN(new Date(draft.nextRun).getTime());
+  const repeatLabels = new Map<string, string>([
+    ...repeats.map((days) => [`every:${days}`, repeatLabel(days)] as const),
+    ["weekdays", "On chosen weekdays"],
+    ["webhook", "When a webhook is called"],
+  ]);
+  const validTime =
+    draft.repeat === "webhook" ||
+    (draft.repeat === "weekdays"
+      ? draft.weekdays.length > 0 && /^\d{2}:\d{2}$/.test(draft.time)
+      : !Number.isNaN(new Date(draft.nextRun).getTime()));
+  const submit = async (options?: { readonly newWebhookUrl?: boolean }) => {
+    setSaving(true);
+    await props.onSave(draft, options);
+    setSaving(false);
+  };
+  // A saved webhook routine's URL changes only through "New URL", never by editing the draft.
+  const savedWebhook = props.draft.webhook !== null && draft.repeat === "webhook";
   return (
     <>
       <DialogHeader>
@@ -337,7 +430,7 @@ function RoutineForm(props: {
             </div>
           </div>
           <div className={REMIX_INSET}>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 gap-3">
               <div className="flex min-w-0 flex-col gap-2">
                 <Label>Assignee</Label>
                 <AgentSelect
@@ -354,24 +447,33 @@ function RoutineForm(props: {
                 />
               </div>
               <div className="flex min-w-0 flex-col gap-2">
-                <Label>Repeats</Label>
+                <Label>Runs</Label>
                 <Select
-                  value={String(draft.everyDays)}
-                  onValueChange={(value) => setDraft({ ...draft, everyDays: Number(value) })}
+                  value={repeatValue(draft)}
+                  onValueChange={(value) => {
+                    if (value === null) return;
+                    if (value === "weekdays" || value === "webhook") {
+                      setDraft({ ...draft, repeat: value });
+                    } else {
+                      setDraft({ ...draft, repeat: "every", everyDays: Number(value.slice(6)) });
+                    }
+                  }}
                 >
                   <SelectTrigger size="sm">
-                    <SelectValue>{repeatLabel(draft.everyDays)}</SelectValue>
+                    <SelectValue>{repeatLabels.get(repeatValue(draft))}</SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
-                    {repeats.map((days) => (
-                      <SelectItem key={days} value={String(days)} label={repeatLabel(days)}>
-                        {repeatLabel(days)}
+                    {[...repeatLabels].map(([value, label]) => (
+                      <SelectItem key={value} value={value} label={label}>
+                        {label}
                       </SelectItem>
                     ))}
                   </SelectPopup>
                 </Select>
               </div>
-              <div className="flex min-w-0 flex-col gap-2">
+            </div>
+            {draft.repeat === "every" ? (
+              <div className="flex flex-col gap-2">
                 <Label htmlFor="board-routine-next">Next run</Label>
                 <Input
                   id="board-routine-next"
@@ -381,7 +483,66 @@ function RoutineForm(props: {
                   onChange={(event) => setDraft({ ...draft, nextRun: event.target.value })}
                 />
               </div>
-            </div>
+            ) : draft.repeat === "weekdays" ? (
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="flex flex-col gap-2">
+                  <Label>Days</Label>
+                  <ToggleGroup
+                    multiple
+                    aria-label="Days"
+                    value={draft.weekdays.map(String)}
+                    onValueChange={(days) =>
+                      setDraft({ ...draft, weekdays: days.map(Number).toSorted((a, b) => a - b) })
+                    }
+                  >
+                    {/* Monday first, the way most people read a week. */}
+                    {[1, 2, 3, 4, 5, 6, 0].map((day) => (
+                      <Toggle key={day} value={String(day)}>
+                        {WEEKDAY_NAMES[day]}
+                      </Toggle>
+                    ))}
+                  </ToggleGroup>
+                </div>
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="board-routine-time">At</Label>
+                  <Input
+                    id="board-routine-time"
+                    size="sm"
+                    type="time"
+                    value={draft.time}
+                    onChange={(event) => setDraft({ ...draft, time: event.target.value })}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <Label>Webhook URL</Label>
+                {savedWebhook ? (
+                  <WebhookUrlField
+                    environmentId={props.environmentId}
+                    webhook={props.draft.webhook!}
+                    disabled={saving}
+                    onNewUrl={async () => {
+                      const message =
+                        "Give this routine a new URL?\nThe current URL stops working.";
+                      const confirmed =
+                        (await requestConfirmDialog(message, { variant: "destructive" })) ??
+                        window.confirm(message);
+                      if (confirmed) await submit({ newWebhookUrl: true });
+                    }}
+                  />
+                ) : (
+                  <p className="text-xs text-(--remix-text-muted)">
+                    The URL appears after you add the routine.
+                  </p>
+                )}
+                <p className="text-xs text-(--remix-text-muted)">
+                  Each request adds this task. Put {"{{body.field}}"}, {"{{headers.name}}"}, or{" "}
+                  {"{{query.name}}"} in the title or description to fill in values from the request.
+                  A description without them gets the request body.
+                </p>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-3">
               <Label htmlFor="board-routine-enabled">On</Label>
               <Switch
@@ -398,15 +559,71 @@ function RoutineForm(props: {
         <RemixButton
           variant="go"
           disabled={saving || draft.title.trim().length === 0 || !validTime}
-          onClick={async () => {
-            setSaving(true);
-            await props.onSave(draft);
-            setSaving(false);
-          }}
+          onClick={() => void submit()}
         >
           {draft.id === null ? "Add routine" : "Save"}
         </RemixButton>
       </DialogFooter>
     </>
+  );
+}
+
+function WebhookUrlField(props: {
+  readonly environmentId: EnvironmentId;
+  readonly webhook: BoardRoutineWebhook;
+  readonly disabled: boolean;
+  readonly onNewUrl: () => Promise<void>;
+}) {
+  const httpBaseUrl = useEnvironmentHttpBaseUrl(props.environmentId);
+  const { copyToClipboard, isCopied } = useCopyToClipboard({ target: "webhook URL" });
+  const { address, copyable, note } = webhookAddress(
+    { ...props.webhook, hasSecret: false },
+    httpBaseUrl,
+  );
+  return (
+    <>
+      <div className="flex items-center gap-2">
+        <Input
+          readOnly
+          size="sm"
+          aria-label="Webhook URL"
+          value={address}
+          onFocus={(event) => event.currentTarget.select()}
+        />
+        <RemixButton
+          size="sm"
+          disabled={!copyable}
+          onClick={() => copyToClipboard(address, undefined)}
+        >
+          <CopyIcon />
+          {isCopied ? "Copied" : "Copy"}
+        </RemixButton>
+        <RemixButton size="sm" disabled={props.disabled} onClick={() => void props.onNewUrl()}>
+          New URL
+        </RemixButton>
+      </div>
+      {note !== null ? <p className="text-xs text-(--remix-text-muted)">{note}</p> : null}
+    </>
+  );
+}
+
+function CopyWebhookButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly webhook: BoardRoutineWebhook;
+  readonly title: string;
+}) {
+  const httpBaseUrl = useEnvironmentHttpBaseUrl(props.environmentId);
+  const { copyToClipboard, isCopied } = useCopyToClipboard({ target: "webhook URL" });
+  const { address, copyable } = webhookAddress({ ...props.webhook, hasSecret: false }, httpBaseUrl);
+  return (
+    <RemixButton
+      size="sm"
+      aria-label={`Copy the webhook URL for ${props.title}`}
+      disabled={!copyable}
+      onClick={() => copyToClipboard(address, undefined)}
+    >
+      <CopyIcon />
+      {isCopied ? "Copied" : "Copy URL"}
+    </RemixButton>
   );
 }

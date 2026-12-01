@@ -4,6 +4,7 @@ import type {
   BoardCompany,
   BoardDepartment,
   BoardDepartmentId,
+  BoardRoutineSchedule,
   BoardTask,
   BoardTaskCreateInput,
   BoardTaskId,
@@ -188,6 +189,24 @@ export const SKILL_PRESETS: ReadonlyArray<SkillPreset> = [
     instructions:
       "Write for the reader's task: lead with what they need to do, keep sentences short, and cut anything that does not help. Match the project's existing voice and terminology.",
   },
+  {
+    name: "SEO",
+    description: "Pages people find and click",
+    instructions:
+      "Pick one search intent per page and answer it near the top. Use the words searchers use in the title, the first heading, and the URL, without stuffing them. Link related pages to each other, write a meta description that earns the click, and never publish thin or duplicate pages.",
+  },
+  {
+    name: "Customer replies",
+    description: "Answer users kindly and completely",
+    instructions:
+      "Restate the problem in one line so the person knows you understood it. Give the fix or the next step first, then the why. Link the help article when there is one. Never promise a date or a feature that hasn't shipped, and say plainly when something is a known bug.",
+  },
+  {
+    name: "Bug triage",
+    description: "Turn reports into tasks engineering can act on",
+    instructions:
+      "Reproduce the report before filing it. Write the exact steps, what happened, what should have happened, and the version or environment. Merge duplicates into one task, note how many people hit it, and mark anything that loses data or blocks sign-in as urgent.",
+  },
 ];
 
 export interface EmployeePreset {
@@ -262,7 +281,31 @@ export const EMPLOYEE_PRESETS: ReadonlyArray<EmployeePreset> = [
     name: "Sam",
     instructions:
       "You help users succeed: write help articles and replies, reproduce reported problems, and turn real bugs into clear tasks for engineering.",
-    skills: ["Writing"],
+    skills: ["Writing", "Customer replies"],
+  },
+  {
+    title: "Content writer",
+    department: "Marketing",
+    name: "Joan",
+    instructions:
+      "You write the articles, guides, and posts the content plan calls for. Research the topic in the product and its docs first, write for the reader's goal, and hand each draft back with the headline, a summary, and where it should be published.",
+    skills: ["Writing", "SEO"],
+  },
+  {
+    title: "SEO specialist",
+    department: "Marketing",
+    name: "Rand",
+    instructions:
+      "You make sure the right people find what the team publishes. Pick the topics worth writing about, review drafts for search intent, titles, and internal links, and fix pages that rank but don't get clicked.",
+    skills: ["SEO"],
+  },
+  {
+    title: "Support lead",
+    department: "Customer Support",
+    name: "Frances",
+    instructions:
+      "You own the support queue. Make sure every request gets an answer, hand replies and research to your team, review what they send, and turn real bugs into clear tasks with steps to reproduce.",
+    skills: ["Customer replies", "Bug triage"],
   },
 ];
 
@@ -282,6 +325,19 @@ export function departmentLabel(
   return departments.find((department) => department.id === id)?.name ?? null;
 }
 
+/** Weekday names by number, as routine schedules count them: 0 is Sunday. */
+export const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+export const WORKDAYS: ReadonlyArray<number> = [1, 2, 3, 4, 5];
+
+/** A routine a template adds, paused, so nothing runs until a person turns it on. */
+export interface RoutinePreset {
+  readonly title: string;
+  readonly description: string;
+  /** An employee's title, or "CEO". */
+  readonly assignee: string;
+  readonly schedule: BoardRoutineSchedule;
+}
+
 export interface CompanyTemplate {
   readonly id: string;
   readonly label: string;
@@ -290,7 +346,16 @@ export interface CompanyTemplate {
   readonly team: ReadonlyArray<{ readonly title: string; readonly reportsTo: string }>;
   /** The CEO starts on a task to propose the team, which a person approves hire by hire. */
   readonly recommendHires?: boolean;
+  readonly routines?: ReadonlyArray<RoutinePreset>;
 }
+
+const WEEKLY_REVIEW: RoutinePreset = {
+  title: "Weekly review",
+  description:
+    "Read the board. Close or archive what is stale, unblock what is stuck, and comment with a short summary of what shipped. Then propose next week's most important work as tasks in Ideas for me to schedule.",
+  assignee: "CEO",
+  schedule: { type: "weekdays", weekdays: [1] },
+};
 
 export const COMPANY_TEMPLATES: ReadonlyArray<CompanyTemplate> = [
   {
@@ -316,8 +381,76 @@ export const COMPANY_TEMPLATES: ReadonlyArray<CompanyTemplate> = [
       { title: "Frontend engineer", reportsTo: "CTO" },
       { title: "QA engineer", reportsTo: "CTO" },
     ],
+    routines: [WEEKLY_REVIEW],
+  },
+  {
+    id: "content",
+    label: "Content studio",
+    description: "Marketing lead, writer, and SEO specialist, with a weekly plan",
+    team: [
+      { title: "Marketing lead", reportsTo: "CEO" },
+      { title: "Content writer", reportsTo: "Marketing lead" },
+      { title: "SEO specialist", reportsTo: "Marketing lead" },
+    ],
+    routines: [
+      {
+        title: "Weekly content plan",
+        description:
+          "Plan this week's content. Start from what shipped recently and what readers ask about, pick the topics worth the most, and create a task for each draft with its audience, angle, and target search phrase. Assign drafts to the writer and the search review to the SEO specialist.",
+        assignee: "Marketing lead",
+        schedule: { type: "weekdays", weekdays: [1] },
+      },
+    ],
+  },
+  {
+    id: "support",
+    label: "Support desk",
+    description: "Support lead, specialist, and an engineer for fixes",
+    team: [
+      { title: "Support lead", reportsTo: "CEO" },
+      { title: "Support specialist", reportsTo: "Support lead" },
+      { title: "Software engineer", reportsTo: "Support lead" },
+    ],
+    routines: [
+      {
+        title: "Morning support triage",
+        description:
+          "Go through the support requests and bug reports that came in since yesterday, using the tools you have access to. Answer what you can, hand research and replies to the specialist, and turn each real bug into a task for the engineer with steps to reproduce.",
+        assignee: "Support lead",
+        schedule: { type: "weekdays", weekdays: WORKDAYS },
+      },
+      {
+        title: "New support request",
+        description:
+          "A customer wrote in through the help desk. Answer them if you can, and turn a real bug into a task for the engineer.",
+        assignee: "Support lead",
+        schedule: { type: "webhook" },
+      },
+    ],
+  },
+  {
+    id: "launch",
+    label: "Launch team",
+    description: "CTO, engineer, marketing, and support for a small product",
+    team: [
+      { title: "CTO", reportsTo: "CEO" },
+      { title: "Software engineer", reportsTo: "CTO" },
+      { title: "Marketing lead", reportsTo: "CEO" },
+      { title: "Support specialist", reportsTo: "CEO" },
+    ],
+    routines: [WEEKLY_REVIEW],
   },
 ];
+
+/** The library skills a template's team uses, so a new company starts with only those. */
+export function templateSkills(template: CompanyTemplate): ReadonlyArray<SkillPreset> {
+  const used = new Set(
+    template.team.flatMap(
+      (member) => EMPLOYEE_PRESETS.find((preset) => preset.title === member.title)?.skills ?? [],
+    ),
+  );
+  return SKILL_PRESETS.filter((preset) => used.has(preset.name));
+}
 
 export const DEFAULT_CEO_INSTRUCTIONS =
   "You run the company toward its mission. When the board gives you a task, decide what success means, split it into work for your team, and hold the result to a high bar. Do not do large pieces of work yourself when you have people for it. Keep the board informed with short comments.";
@@ -380,6 +513,24 @@ export function repeatLabel(everyDays: number): string {
   if (everyDays === 7) return "Every week";
   if (everyDays % 7 === 0) return `Every ${everyDays / 7} weeks`;
   return `Every ${everyDays} days`;
+}
+
+export function scheduleLabel(schedule: BoardRoutineSchedule): string {
+  if (schedule.type === "every") return repeatLabel(schedule.days);
+  if (schedule.type === "webhook") return "When its webhook is called";
+  const days = [...new Set(schedule.weekdays)].toSorted((a, b) => a - b);
+  if (days.length === 7) return "Every day";
+  if (days.join() === WORKDAYS.join()) return "Every weekday";
+  return `Every ${days.map((day) => WEEKDAY_NAMES[day]).join(", ")}`;
+}
+
+/** The next `time` (HH:MM) from now, today or tomorrow, in the viewer's time zone. */
+export function nextTimeOfDay(time: string, now = new Date()): Date {
+  const [hours = 9, minutes = 0] = time.split(":").map(Number);
+  const next = new Date(now);
+  next.setHours(hours, minutes, 0, 0);
+  if (next <= now) next.setDate(next.getDate() + 1);
+  return next;
 }
 
 /** A date as a `datetime-local` input value, in the viewer's time zone. */

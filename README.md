@@ -72,7 +72,7 @@ T3 Remix needs one agent that is installed and signed in. For example, install [
 T3 Remix is its own app. It installs beside T3 Code instead of replacing it:
 
 - T3 Remix keeps its data in `~/.t3-remix`. T3 Code keeps its data in `~/.t3`. Neither touches the other's database.
-- T3 Remix has no automatic update feed, so a T3 Code release never replaces it. To update, download a newer T3 Remix release. Your companies, boards, and threads carry over.
+- T3 Remix has no automatic update feed, so a T3 Code release never replaces it. The desktop app tells you in the sidebar when a newer T3 Remix release is out. To update, download it. Your companies, boards, and threads carry over.
 
 ## Build from source
 

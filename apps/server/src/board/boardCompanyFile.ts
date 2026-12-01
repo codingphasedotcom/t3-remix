@@ -86,7 +86,8 @@ export function companyFile(input: {
       description: routine.description,
       assigneeAgentId: routine.assigneeAgentId,
       assignedToUser: routine.assignedToUser,
-      everyDays: routine.everyDays,
+      ...(routine.schedule.type === "every" ? { everyDays: routine.schedule.days } : {}),
+      schedule: routine.schedule,
       enabled: routine.enabled,
     })),
     settings: {

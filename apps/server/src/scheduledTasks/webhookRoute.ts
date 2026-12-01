@@ -1,4 +1,4 @@
-import { EnvironmentHttpApi } from "@t3tools/contracts";
+import { type BoardError, EnvironmentHttpApi, type ScheduledTaskError } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -10,6 +10,8 @@ import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import * as BoardService from "../board/BoardService.ts";
+import { isBoardRoutineHookId } from "../board/boardRoutineHook.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as RelayDeliveryProof from "./RelayDeliveryProof.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
@@ -36,6 +38,7 @@ export const layer = HttpApiBuilder.group(
   "webhooks",
   Effect.fnUntraced(function* (handlers) {
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+    const board = yield* BoardService.BoardService;
     const relayDeliveryProof = yield* RelayDeliveryProof.RelayDeliveryProof;
     /**
      * The endpoint is raw so the signature is checked over the exact body
@@ -95,32 +98,38 @@ export const layer = HttpApiBuilder.group(
       const relayParent = Option.isSome(relay)
         ? HttpTraceContext.fromHeaders(request.headers)
         : Option.none<Tracer.ExternalSpan>();
-      const result = yield* scheduledTasks
-        .triggerWebhook({
-          hookId: params.hookId,
-          token: params.token,
-          method: request.method,
-          path: `${ScheduledTaskService.WEBHOOK_ROUTE_PREFIX}/${encodeURIComponent(params.hookId)}`,
-          query: queryIndex === -1 ? "" : request.url.slice(queryIndex + 1),
-          headers,
-          body: body.value,
-          bodyText: new TextDecoder().decode(body.value),
-          ...(relayDeliveryId ? { relayDeliveryId } : {}),
-          ...(relayReceivedAt ? { receivedAt: relayReceivedAt } : {}),
-        })
-        .pipe(
-          Option.isSome(relayParent)
-            ? (effect) =>
-                effect.pipe(Effect.withParentSpan(relayParent.value), withRelayClientTracing)
-            : (effect) => effect,
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Webhook delivery failed").pipe(
-              Effect.annotateLogs({ hookId: params.hookId }),
-              Effect.andThen(Effect.logDebug("Webhook delivery failure cause", { cause })),
-              Effect.as({ _tag: "error" as const }),
-            ),
+      const hookRequest = {
+        hookId: params.hookId,
+        token: params.token,
+        method: request.method,
+        path: `${ScheduledTaskService.WEBHOOK_ROUTE_PREFIX}/${encodeURIComponent(params.hookId)}`,
+        query: queryIndex === -1 ? "" : request.url.slice(queryIndex + 1),
+        headers,
+        body: body.value,
+        bodyText: new TextDecoder().decode(body.value),
+        ...(relayDeliveryId ? { relayDeliveryId } : {}),
+        ...(relayReceivedAt ? { receivedAt: relayReceivedAt } : {}),
+      };
+      // T3 Remix board routines share this route, so they work over T3 Connect too.
+      const trigger: Effect.Effect<
+        ScheduledTaskService.WebhookTriggerResult | BoardService.RoutineHookResult,
+        ScheduledTaskError | BoardError
+      > = isBoardRoutineHookId(params.hookId)
+        ? board.triggerRoutineWebhook(hookRequest)
+        : scheduledTasks.triggerWebhook(hookRequest);
+      const result = yield* trigger.pipe(
+        Option.isSome(relayParent)
+          ? (effect) =>
+              effect.pipe(Effect.withParentSpan(relayParent.value), withRelayClientTracing)
+          : (effect) => effect,
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Webhook delivery failed").pipe(
+            Effect.annotateLogs({ hookId: params.hookId }),
+            Effect.andThen(Effect.logDebug("Webhook delivery failure cause", { cause })),
+            Effect.as({ _tag: "error" as const }),
           ),
-        );
+        ),
+      );
 
       switch (result._tag) {
         case "accepted":

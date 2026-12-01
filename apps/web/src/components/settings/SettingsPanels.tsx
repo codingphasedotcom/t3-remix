@@ -35,6 +35,7 @@ import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../..
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
+import { RemixReleasesRow } from "./RemixReleasesRow";
 import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
@@ -333,6 +334,7 @@ function AboutVersionSection() {
           </Tooltip>
         }
       />
+      {hasDesktopBridge ? <RemixReleasesRow /> : null}
       {hasDesktopBridge ? (
         <SettingsRow
           {...searchableSetting("update-track")}

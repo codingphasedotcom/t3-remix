@@ -26,6 +26,8 @@ import {
   type WebhookTriggerResult,
 } from "./ScheduledTaskService.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as BoardService from "../board/BoardService.ts";
+import type { RoutineHookRequest } from "../board/boardRoutineHook.ts";
 import { CLOUD_MINT_PUBLIC_KEY, RELAY_ISSUER_SECRET } from "../cloud/config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as RelayDeliveryProof from "./RelayDeliveryProof.ts";
@@ -75,12 +77,16 @@ const handlerFor = (
     request: WebhookTriggerRequest,
   ) => Effect.Effect<WebhookTriggerResult, ScheduledTaskError>,
   secrets: ReadonlyMap<string, string> = linkedSecrets,
+  triggerRoutineWebhook: (
+    request: RoutineHookRequest,
+  ) => Effect.Effect<BoardService.RoutineHookResult> = () => Effect.die("not a board routine"),
 ) =>
   HttpRouter.toWebHandler(
     HttpApiBuilder.layer(WebhookTestApi).pipe(
       Layer.provide(WebhookRoute.layer),
       Layer.provide(RelayDeliveryProof.layer),
       Layer.provide(Layer.mock(ScheduledTaskService)({ triggerWebhook: trigger })),
+      Layer.provide(Layer.mock(BoardService.BoardService)({ triggerRoutineWebhook })),
       Layer.provide(
         Layer.mock(ServerSecretStore.ServerSecretStore)({
           get: (name) =>
@@ -272,6 +278,30 @@ describe("webhook route", () => {
       const get = await handler(new Request("http://env.local/api/hooks/id/tok"));
       expect(get.status).toBe(202);
       expect(calls).toBe(1);
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("sends board routine hooks to the board instead of scheduled tasks", async () => {
+    const routines: Array<RoutineHookRequest> = [];
+    const { handler, dispose } = handlerFor(
+      () => Effect.die("a board routine reached scheduled tasks"),
+      linkedSecrets,
+      (request) => {
+        routines.push(request);
+        return Effect.succeed({ _tag: "accepted", deliveryId: "task-1", outcome: "accepted" });
+      },
+    );
+    try {
+      const response = await handler(
+        post(`/api/hooks/${encodeURIComponent("board-routine:abc")}/tok?source=ci`, '{"ok":true}'),
+      );
+      expect(response.status).toBe(202);
+      expect(await response.json()).toEqual({ deliveryId: "task-1" });
+      expect(routines.map((request) => [request.hookId, request.token, request.query])).toEqual([
+        ["board-routine:abc", "tok", "source=ci"],
+      ]);
     } finally {
       await dispose();
     }

@@ -35,9 +35,10 @@ import {
   COMPANY_TEMPLATES,
   DEFAULT_CEO_INSTRUCTIONS,
   EMPLOYEE_PRESETS,
-  SKILL_PRESETS,
   departmentNamed,
+  nextTimeOfDay,
   recommendHiresTask,
+  templateSkills,
 } from "./board.logic";
 import { RemixFieldGroup, RemixHeading, RemixButton } from "./RemixSurface";
 
@@ -75,6 +76,7 @@ function CompanyForm(props: {
   const selection = model ?? choices.defaultModel;
   const home = workspaceInput(workspace, name);
   const template = COMPANY_TEMPLATES.find((candidate) => candidate.id === templateId);
+  const templateRoutines = template?.routines ?? [];
   const canCreate =
     name.trim().length > 0 &&
     ceoName.trim().length > 0 &&
@@ -106,10 +108,12 @@ function CompanyForm(props: {
       return;
     }
     const team = template?.team ?? [];
-    if (team.length > 0) {
+    const agentIds = new Map<string, BoardAgentId>();
+    if (company.ceoAgentId !== null) agentIds.set("CEO", company.ceoAgentId);
+    if (template !== undefined && team.length > 0) {
       setProgress("Writing the starter skills…");
       const skillIds = new Map<string, BoardSkillId>();
-      for (const preset of SKILL_PRESETS) {
+      for (const preset of templateSkills(template)) {
         const result = await props.runCommand({
           type: "skill.upsert",
           skill: { companyId: company.id, ...preset },
@@ -117,12 +121,10 @@ function CompanyForm(props: {
         if (result?.skill !== undefined) skillIds.set(preset.name, result.skill.id);
       }
       setProgress("Hiring the team…");
-      const agentIds = new Map<string, BoardAgentId>();
       // Template hires each get a different face from the CEO and from each other.
       const faces: Array<{ readonly id: string; readonly avatar: string }> = [
         { id: "ceo", avatar: FACES[0]?.key ?? "" },
       ];
-      if (company.ceoAgentId !== null) agentIds.set("CEO", company.ceoAgentId);
       for (const member of team) {
         const preset = EMPLOYEE_PRESETS.find((candidate) => candidate.title === member.title);
         if (preset === undefined) continue;
@@ -146,6 +148,25 @@ function CompanyForm(props: {
         });
         if (result?.agent !== undefined) agentIds.set(member.title, result.agent.id);
       }
+    }
+    if (templateRoutines.length > 0) setProgress("Adding the routines…");
+    for (const routine of templateRoutines) {
+      const assigneeAgentId = agentIds.get(routine.assignee) ?? null;
+      await props.runCommand({
+        type: "routine.upsert",
+        routine: {
+          companyId: company.id,
+          title: routine.title,
+          description: routine.description,
+          assigneeAgentId,
+          schedule: routine.schedule,
+          // The server moves a weekday routine to its first listed day.
+          ...(routine.schedule.type === "webhook"
+            ? {}
+            : { nextRunAt: nextTimeOfDay("09:00").toISOString() }),
+          enabled: false,
+        },
+      });
     }
     if (template?.recommendHires && company.ceoAgentId !== null) {
       setProgress(`Asking ${ceoName.trim()} who to hire…`);
@@ -253,6 +274,13 @@ function CompanyForm(props: {
                   </Button>
                 ))}
               </div>
+              {templateRoutines.length > 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  Comes with {templateRoutines.map((routine) => routine.title).join(" and ")},
+                  paused until you turn {templateRoutines.length === 1 ? "it" : "them"} on under
+                  Routines.
+                </p>
+              ) : null}
             </div>
           </RemixFieldGroup>
         </div>

@@ -520,6 +520,7 @@ function CompanyWorkspace(props: BoardPageProps & { readonly environmentId: Envi
         />
       ) : tab === "routines" ? (
         <RoutinesView
+          environmentId={environmentId}
           snapshot={snapshot}
           canOperate={canOperate}
           runCommand={runCommand}

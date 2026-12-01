@@ -17,11 +17,20 @@ the Threads view.
 ## Start a company
 
 Click **New company** and give it a name, a mission, a CEO name, and a model. Pick where the
-team works: a new project folder, or one of your existing projects. **Software team** adds a
-CTO, two engineers, and QA with starter skills; **CEO recommends the team** has the CEO propose
-who to hire for the mission, and you approve each person; **Just a CEO** lets you build the team
-yourself. Each company has its own board, org chart, and skills; switch companies from the
-menu at the top left.
+team works: a new project folder, or one of your existing projects. Then pick a starting team:
+
+- **Software team**: a CTO, two engineers, and QA.
+- **Content studio**: a marketing lead, a writer, and an SEO specialist, with a weekly content plan.
+- **Support desk**: a support lead, a specialist, and an engineer for fixes, with a morning triage
+  and a webhook for new support requests.
+- **Launch team**: a CTO, an engineer, marketing, and support for a small product.
+- **CEO recommends the team**: the CEO proposes who to hire for the mission, and you approve each
+  person.
+- **Just a CEO**: build the team yourself.
+
+Team templates come with the skills their people use. Their routines start paused, so nothing runs
+until you turn one on under **Routines**. Each company has its own board, org chart, and skills;
+switch companies from the menu at the top left.
 
 The company's project is its home: agents work in that folder, and the board shows it beside the
 mission. To make an existing repository the home, add its folder as a project, then pick it under
@@ -40,7 +49,7 @@ To use the file, choose **Import a company** from the menu (or **Import from a f
 have a company) on any computer running T3 Code. Installed skills are matched by name; one that
 isn't installed there comes along as the instructions from its SKILL.md. If an employee's model
 isn't set up on that computer, you pick one for them while importing. Imported routines first run
-one full interval after the import.
+one full interval after the import, and a webhook routine gets a new URL.
 
 ## Build the org chart
 
@@ -200,12 +209,28 @@ out of **Done** comes back on its own. The dashboard still counts archived tasks
 ## Routines
 
 The **Routines** tab adds a task on a schedule, such as a weekly review for the CEO: pick the
-title, what to do, who does it, how often it repeats, and when it next runs. If the last task a
-routine added is still open when it comes due, it waits for the next turn instead of adding
-another. A routine with nobody assigned adds its task to **Ideas**, and one assigned to **You**
-adds a recurring to-do to your **To do**. Each routine shows when it
-last ran and links to the task it created; **Run now** adds its task right away without changing
-the schedule.
+title, what to do, who does it, and when it runs. A routine can repeat every day, week, 2 weeks, or
+30 days from its next run, or run on the weekdays you pick at a time of day, such as every weekday
+at 9:00. Times use the time zone of the computer running T3 Code. If the last task a routine added
+is still open when it comes due, it waits for the next turn instead of adding another. A routine
+with nobody assigned adds its task to **Ideas**, and one assigned to **You** adds a recurring to-do
+to your **To do**. Each routine shows when it last ran and links to the task it created; **Run now**
+adds its task right away without changing the schedule.
+
+### Webhook routines
+
+Pick **When a webhook is called** to have another service add the task, for example a help desk
+when a ticket arrives or an error tracker when an alert fires. After you add the routine, copy its
+URL into that service. Each request adds the task. While that task is still open, another request
+adds a comment to it with what arrived instead of adding a copy.
+
+Put `{{body.field}}`, `{{headers.name}}`, or `{{query.name}}` in the title or description to fill
+in values from the request, such as `Fix {{body.service}}`. A description without placeholders gets
+the request body. Agents are told that request text is untrusted.
+
+The URL works wherever this computer's address is reachable; link
+[T3 Connect](./remote-access.md) for a public one. Anyone with the URL can add tasks, so treat it
+like a password. **New URL** in the routine's editor replaces it and stops the old one working.
 
 ## Spending limits
 
