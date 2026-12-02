@@ -247,7 +247,14 @@ function BoardColumnView(props: {
       {props.actions ? (
         <div className="flex justify-end gap-1.5 px-2.5 pb-2.5">{props.actions}</div>
       ) : null}
-      <div className={cn(REMIX_WELL, "mx-1.5 mb-1.5 min-h-24 flex-1 gap-2 overflow-y-auto p-1.5")}>
+      {/* Relative so it clips absolute children like sr-only labels. Glass's backdrop blur makes
+          the column their containing block, so unclipped ones stretch the board past its columns. */}
+      <div
+        className={cn(
+          REMIX_WELL,
+          "relative mx-1.5 mb-1.5 min-h-24 flex-1 gap-2 overflow-y-auto p-1.5",
+        )}
+      >
         {props.tasks.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-0.5 px-4 py-4 text-center">
             {props.status === "in_progress" ? (
