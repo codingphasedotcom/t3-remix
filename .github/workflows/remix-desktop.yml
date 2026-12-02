@@ -38,13 +38,14 @@ jobs:
       matrix:
         include:
           - label: macOS arm64
-            runner: macos-15
+            # macOS 26's SDK, as upstream's release: the Apple Speech helper needs it.
+            runner: macos-26
             platform: mac
             target: dmg
             arch: arm64
             rust_target: aarch64-apple-darwin
           - label: macOS x64
-            runner: macos-15
+            runner: macos-26
             platform: mac
             target: dmg
             arch: x64
