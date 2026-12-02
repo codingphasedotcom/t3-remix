@@ -2007,7 +2007,7 @@ const make = Effect.gen(function* () {
       const project = yield* projects
         .getShell(task.projectId)
         .pipe(Effect.orElseSucceed(() => Option.none()));
-      const key = createdPullRequestKey(result, Option.getOrUndefined(project));
+      const key = createdPullRequestKey(result, Option.getOrUndefined(project)?.repositoryIdentity);
       if (key !== null) {
         yield* threads
           .dispatch({

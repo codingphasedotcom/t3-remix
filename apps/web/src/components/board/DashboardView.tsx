@@ -860,7 +860,7 @@ function ActivityChart(props: {
 }) {
   const values = props.days.map((day) => day[props.metric]);
   const format = props.metric === "tokens" ? formatTokens : formatCount;
-  const scale = niceScale(Math.max(0, ...values), CHART_TICKS);
+  const scale = niceScale(Math.max(0, ...values), CHART_TICKS, 1);
   const option = METRICS.find((entry) => entry.id === props.metric);
   const label = option?.label ?? "";
   const first = props.days[0];

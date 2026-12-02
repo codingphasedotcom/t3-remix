@@ -18,7 +18,7 @@ import { CopyIcon, PencilIcon, PlayIcon, PlusIcon, RepeatIcon, Trash2Icon } from
 import { useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
-import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
 import { useEnvironmentHttpBaseUrl } from "../../state/environments";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
@@ -661,7 +661,9 @@ function WebhookUrlField(props: {
   readonly onNewUrl: () => Promise<void>;
 }) {
   const httpBaseUrl = useEnvironmentHttpBaseUrl(props.environmentId);
-  const { copyToClipboard, isCopied } = useCopyToClipboard({ target: "webhook URL" });
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    target: namedClipboardTarget("webhook URL"),
+  });
   const { address, copyable, note } = webhookAddress(
     { ...props.webhook, hasSecret: false },
     httpBaseUrl,
@@ -699,7 +701,9 @@ function CopyWebhookButton(props: {
   readonly title: string;
 }) {
   const httpBaseUrl = useEnvironmentHttpBaseUrl(props.environmentId);
-  const { copyToClipboard, isCopied } = useCopyToClipboard({ target: "webhook URL" });
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    target: namedClipboardTarget("webhook URL"),
+  });
   const { address, copyable } = webhookAddress({ ...props.webhook, hasSecret: false }, httpBaseUrl);
   return (
     <RemixButton
