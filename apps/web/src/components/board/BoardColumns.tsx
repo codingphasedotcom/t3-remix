@@ -348,6 +348,7 @@ function BoardCardFace(props: {
         if (event.key === "Enter") props.onOpen?.();
       }}
       data-remix-tone={live ? "blue" : REMIX_COLUMN_TONES[task.status]}
+      data-remix-live={live || undefined}
       className={cn(
         REMIX_CARD,
         "cursor-pointer gap-1.5 p-2.5 text-left outline-none transition-transform duration-150 focus-visible:ring-2 focus-visible:ring-(--remix-ink)/40 focus-visible:ring-inset",

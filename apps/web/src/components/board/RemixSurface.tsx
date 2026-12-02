@@ -1,4 +1,6 @@
 import "./remix.css";
+import "./remix-glass.css";
+import "./companyStyle";
 
 import type { BoardTaskStatus } from "@t3tools/contracts";
 import {
@@ -16,8 +18,10 @@ import { cn } from "../../lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { RemixClouds } from "./RemixArt";
 
-// T3 Remix's cartoon look: outlined stickers on a sky-blue page. Colors come from remix.css.
+// The company area's surfaces: remix.css draws the Cartoon style, remix-glass.css the Glass one.
 // These live in the board folder, not components/ui, so upstream T3 Code merges never touch them.
+// Glass and theme CSS rely on `[data-remix-page]`, `.remix-shell`, `.remix-card`,
+// `[data-remix-bubble]`, `[data-remix-button]` and `[data-remix-live]`, so keep those names.
 
 export type RemixTone =
   | "blue"
@@ -51,7 +55,10 @@ export const REMIX_COLUMN_ICONS: Record<BoardTaskStatus, LucideIcon> = {
 /** The pale page with clouds rolling along its bottom edge. */
 export function RemixPage(props: { readonly children: ReactNode }) {
   return (
-    <div className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col bg-(--remix-page) text-(--remix-text)">
+    <div
+      data-remix-page
+      className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col bg-(--remix-page) text-(--remix-text)"
+    >
       <RemixClouds />
       {props.children}
     </div>
@@ -60,14 +67,14 @@ export function RemixPage(props: { readonly children: ReactNode }) {
 
 /** An outlined, toned container such as a board column or a dashboard panel. */
 export const REMIX_SHELL =
-  "flex min-w-0 flex-col rounded-(--remix-shell-radius) border border-(--remix-card-line) bg-(--tone-shell) shadow-(--remix-card-lift)";
+  "remix-shell flex min-w-0 flex-col rounded-(--remix-shell-radius) border border-(--remix-card-line) bg-(--tone-shell) shadow-(--remix-card-lift)";
 
 /** The paler well inside a shell that holds its cards. */
 export const REMIX_WELL = "flex min-w-0 flex-col rounded-(--remix-well-radius) bg-(--tone-wash)";
 
 /** An outlined white card. Inside a toned shell, pair it with `border-(--tone)`. */
 export const REMIX_CARD =
-  "flex min-w-0 flex-col gap-3 rounded-xl border border-(--remix-card-line) bg-(--remix-surface) p-4 text-(--remix-text)";
+  "remix-card flex min-w-0 flex-col gap-3 rounded-xl border border-(--remix-card-line) bg-(--remix-surface) p-4 text-(--remix-text)";
 
 /** A soft tinted block inside a white surface, such as a group of details in a panel. */
 export const REMIX_INSET = "flex min-w-0 flex-col gap-4 rounded-xl bg-(--remix-inset) p-4";
@@ -80,6 +87,7 @@ export function RemixBubble(props: {
 }) {
   return (
     <span
+      data-remix-bubble
       data-remix-tone={props.tone}
       className={cn(
         "relative inline-flex shrink-0 items-center rounded-xl border-2 border-(--remix-ink) bg-(--tone) font-semibold whitespace-nowrap text-(--tone-on) tabular-nums shadow-(--remix-lift)",
@@ -160,6 +168,7 @@ export function RemixButton({
   return (
     <button
       type="button"
+      data-remix-button={variant}
       {...props}
       className={cn(
         "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-(--remix-card-line) font-semibold whitespace-nowrap shadow-(--remix-card-lift) outline-none transition-[translate,box-shadow] duration-100 focus-visible:ring-2 focus-visible:ring-inset active:translate-y-px active:shadow-none disabled:pointer-events-none disabled:opacity-55 [&_svg]:shrink-0",

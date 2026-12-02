@@ -336,6 +336,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["transparent transparency solid menus dialogs composer"],
   },
   {
+    id: "company-style",
+    title: "Company style",
+    to: "/settings/appearance",
+    searchTerms: ["glass cartoon look companies board dashboard org chart frosted"],
+  },
+  {
     id: "diff-color-scheme",
     title: "Diff colors",
     to: "/settings/diffs",

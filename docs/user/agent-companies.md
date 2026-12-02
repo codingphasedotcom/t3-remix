@@ -313,3 +313,10 @@ The board's settings menu controls:
   their worktrees. Branches stay, worktrees with uncommitted work are kept, and reopening the task
   recreates its checkout.
 - **Agents at once**: how many tasks can run at the same time. Ready tasks wait for a slot.
+
+## Company style
+
+Companies come in two looks: **Glass**, frosted panels with bright color, and **Cartoon**, outlined
+stickers with speech-bubble titles. Glass is the default. Switch in **Settings → Appearance → Company
+style**. The style covers every company view and the dialogs they open, follows your light or dark
+mode, and is saved on this device, like your color theme.

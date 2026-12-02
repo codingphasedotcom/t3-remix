@@ -1,0 +1,170 @@
+/* T3 Remix's Glass style for the company area: frosted panels over soft glows, with neon tones,
+   lit tone edges, and glows. It applies while the page root has data-remix-style="glass", and it
+   only touches remix.css tokens and the hooks RemixSurface names. Light and dark follow the
+   app's `.dark` class; each sets the --remix-frost-* values the shared rules read. */
+
+html[data-remix-style="glass"] {
+  --remix-shell-radius: 24px;
+  --remix-well-radius: 18px;
+  --remix-tile-shade: inset 0 1px 0 rgb(255 255 255 / 0.35);
+  --remix-lift: 0 0 #0000;
+  --remix-line-thin: 1px;
+}
+
+html[data-remix-style="glass"].dark {
+  --remix-frost-glows:
+    radial-gradient(60% 50% at 10% -5%, rgb(90 108 255 / 0.45), transparent 70%),
+    radial-gradient(45% 40% at 95% 10%, rgb(28 207 255 / 0.25), transparent 70%),
+    radial-gradient(65% 55% at 50% 110%, rgb(160 107 255 / 0.3), transparent 70%);
+  --remix-frost-sheen: rgb(255 255 255 / 0.055);
+  --remix-frost-edge: rgb(255 255 255 / 0.06);
+  --remix-frost-highlight: rgb(255 255 255 / 0.07);
+  --remix-frost-tone-base: rgb(22 32 66 / 0.48);
+  --remix-frost-card: rgb(26 34 70 / 0.88);
+  --remix-frost-wash-base: rgb(255 255 255 / 0.02);
+  --remix-page: #0a1226;
+  --remix-cloud: rgb(90 108 255 / 0.1);
+  --remix-cloud-far: rgb(28 207 255 / 0.06);
+  --remix-ink: #04060f;
+  --remix-text: #eef2ff;
+  --remix-text-muted: #98a6cc;
+  --remix-surface: rgb(160 175 255 / 0.06);
+  --remix-blue: #5a6cff;
+  --remix-yellow: #ffd23a;
+  --remix-pink: #ff4f9b;
+  --remix-green: #1fe08f;
+  --remix-purple: #a06bff;
+  --remix-orange: #ff8a1f;
+  --remix-teal: #1ccfff;
+  --remix-red: #ff3d5f;
+  --remix-gray: #6f7ca6;
+  --remix-spray: #2fb4ff;
+  --remix-spray-hover: #63c8ff;
+  --remix-paper-hover: rgb(160 175 255 / 0.12);
+  --remix-inset: rgb(160 175 255 / 0.05);
+  --remix-card-line: rgb(255 255 255 / 0.09);
+  --remix-card-lift: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 18px 40px -24px rgb(0 0 0 / 0.9);
+}
+
+html[data-remix-style="glass"]:not(.dark) {
+  --remix-frost-glows:
+    radial-gradient(60% 50% at 10% -5%, rgb(90 108 255 / 0.24), transparent 70%),
+    radial-gradient(45% 40% at 95% 10%, rgb(28 207 255 / 0.2), transparent 70%),
+    radial-gradient(65% 55% at 50% 110%, rgb(160 107 255 / 0.2), transparent 70%);
+  --remix-frost-sheen: rgb(255 255 255 / 0.6);
+  --remix-frost-edge: rgb(255 255 255 / 0.75);
+  --remix-frost-highlight: rgb(255 255 255 / 0.9);
+  --remix-frost-tone-base: rgb(255 255 255 / 0.42);
+  --remix-frost-card: rgb(255 255 255 / 0.8);
+  --remix-frost-wash-base: rgb(255 255 255 / 0.35);
+  --remix-page: #eef2fb;
+  --remix-cloud: rgb(255 255 255 / 0.7);
+  --remix-cloud-far: rgb(255 255 255 / 0.45);
+  --remix-ink: rgb(20 28 70 / 0.22);
+  --remix-text: #121a3a;
+  --remix-text-muted: #5b6890;
+  --remix-surface: rgb(255 255 255 / 0.55);
+  --remix-blue: #4a5cff;
+  --remix-yellow: #f5b800;
+  --remix-pink: #f0438a;
+  --remix-green: #12b874;
+  --remix-purple: #8a55ff;
+  --remix-orange: #f57a10;
+  --remix-teal: #0bb5e6;
+  --remix-red: #f0364f;
+  --remix-gray: #8a96bb;
+  --remix-spray: #1e9fff;
+  --remix-spray-hover: #4fb4ff;
+  --remix-paper-hover: rgb(255 255 255 / 0.85);
+  --remix-inset: rgb(74 92 255 / 0.06);
+  --remix-card-line: rgb(255 255 255 / 0.75);
+  --remix-card-lift: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 12px 32px -18px rgb(30 45 120 / 0.35);
+}
+
+html[data-remix-style="glass"] [data-remix-tone] {
+  --tone-shell: color-mix(in oklab, var(--tone) 8%, var(--remix-frost-tone-base));
+  --tone-wash: color-mix(in oklab, var(--tone) 12%, var(--remix-frost-wash-base));
+  --tone-glow: color-mix(in oklab, var(--tone) 55%, transparent);
+  --tone-lift: 0 0 16px -6px var(--tone-glow);
+}
+
+html[data-remix-style="glass"] [data-remix-page] {
+  background: var(--remix-frost-glows), var(--remix-page);
+}
+
+/* Blur re-renders on every scrolled frame, so only surfaces over the page get it. Cards inside a
+   column or panel would only blur its flat fill. */
+html[data-remix-style="glass"] .remix-shell,
+html[data-remix-style="glass"] .remix-card:not(.remix-shell .remix-card) {
+  backdrop-filter: blur(22px) saturate(160%);
+}
+
+html[data-remix-style="glass"] .remix-shell,
+html[data-remix-style="glass"] .remix-card {
+  background-image: linear-gradient(180deg, var(--remix-frost-sheen), transparent 42%);
+}
+
+html[data-remix-style="glass"] .remix-shell[data-remix-tone] {
+  border-color: color-mix(in oklab, var(--tone) 40%, var(--remix-frost-edge));
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--tone) 22%, transparent),
+    transparent 140px
+  );
+}
+
+html[data-remix-style="glass"] .remix-card[data-remix-tone] {
+  border-color: color-mix(in oklab, var(--tone) 50%, var(--remix-frost-edge));
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--tone) 16%, transparent),
+    transparent 75%
+  );
+  box-shadow:
+    var(--tone-lift),
+    inset 0 1px 0 var(--remix-frost-highlight);
+}
+
+/* Board cards match the dashboard's neutral cards instead of their column's tone. Nearly opaque,
+   or the tinted column shows through. A running card keeps a lit blue edge. */
+html[data-remix-style="glass"] .remix-shell .remix-card {
+  --tone-on: var(--remix-text);
+  border-color: var(--remix-card-line);
+  background-color: var(--remix-frost-card);
+  background-image: linear-gradient(180deg, var(--remix-frost-sheen), transparent 42%);
+  box-shadow: var(--remix-card-lift);
+}
+
+html[data-remix-style="glass"] .remix-shell .remix-card[data-remix-live] {
+  border-color: color-mix(in oklab, var(--remix-blue) 70%, var(--remix-frost-edge));
+  box-shadow:
+    0 0 18px -6px color-mix(in oklab, var(--remix-blue) 70%, transparent),
+    var(--remix-card-lift);
+}
+
+html[data-remix-style="glass"] [data-remix-bubble] {
+  border: 1px solid rgb(255 255 255 / 0.25);
+  border-radius: 9999px;
+  box-shadow:
+    0 0 18px -3px var(--tone-glow),
+    inset 0 1px 0 rgb(255 255 255 / 0.35);
+}
+
+html[data-remix-style="glass"] [data-remix-bubble]::before,
+html[data-remix-style="glass"] [data-remix-bubble]::after {
+  display: none;
+}
+
+html[data-remix-style="glass"] [data-remix-button="active"] {
+  box-shadow:
+    0 0 16px -3px color-mix(in oklab, var(--remix-blue) 75%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 0.3);
+}
+
+/* Its text is the outline color by default, which light glass makes faint. */
+html[data-remix-style="glass"] [data-remix-button="go"] {
+  color: #061026;
+  box-shadow:
+    0 0 20px -3px color-mix(in oklab, var(--remix-spray) 80%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 0.4);
+}

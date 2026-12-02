@@ -4,6 +4,7 @@ import type {
   BoardDashboard,
   BoardDashboardDay,
   BoardDepartmentId,
+  BoardOpenWorktree,
   BoardRunKind,
   BoardRunStatus,
   BoardSnapshot,
@@ -121,7 +122,6 @@ export function DashboardView(props: {
 }) {
   // Fixed for the page's life so the live query keeps one subscription.
   const [utcOffsetMinutes] = useState(browserUtcOffsetMinutes);
-  const [metric, setMetric] = useState<ActivityMetric>("runs");
   const companyId = props.snapshot.company?.id ?? null;
   const query = useEnvironmentQuery(
     companyId === null
@@ -131,18 +131,50 @@ export function DashboardView(props: {
           input: { companyId, dashboard: { utcOffsetMinutes }, worktrees: true },
         }),
   );
-  // Until the board with its dashboard arrives, the page's own board fills in.
-  const snapshot = query.data ?? props.snapshot;
-  const dashboard = query.data?.dashboard ?? null;
+  const navigate = useNavigate();
+  return (
+    <DashboardContent
+      // Until the board with its dashboard arrives, the page's own board fills in.
+      snapshot={query.data ?? props.snapshot}
+      dashboard={query.data?.dashboard ?? null}
+      worktrees={query.data?.worktrees ?? []}
+      error={query.error}
+      canOperate={props.canOperate}
+      onOpenCard={props.onOpenCard}
+      onOpenBoard={props.onOpenBoard}
+      onOpenOrgChart={props.onOpenOrgChart}
+      onNewTask={props.onNewTask}
+      onOpenWorktrees={props.onOpenWorktrees}
+      onOpenThread={(threadId) =>
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(scopeThreadRef(props.environmentId, threadId)),
+        })
+      }
+    />
+  );
+}
+
+/** The dashboard drawn only from what it is handed; the dev theme preview feeds it fixtures. */
+export function DashboardContent(props: {
+  readonly snapshot: BoardSnapshot;
+  /** Null while it loads. */
+  readonly dashboard: BoardDashboard | null;
+  readonly worktrees: ReadonlyArray<BoardOpenWorktree>;
+  readonly error: string | null;
+  readonly canOperate: boolean;
+  readonly onOpenCard: (cardId: BoardTaskId) => void;
+  readonly onOpenBoard: () => void;
+  readonly onOpenOrgChart: () => void;
+  readonly onNewTask: () => void;
+  readonly onOpenWorktrees: () => void;
+  readonly onOpenThread: (threadId: ThreadId) => void;
+}) {
+  const [metric, setMetric] = useState<ActivityMetric>("runs");
+  const { snapshot, dashboard } = props;
   const employees = employeeRows(snapshot, dashboard);
   const columns = cardsByColumn(snapshot.tasks);
   const attention = attentionItems(snapshot);
-  const navigate = useNavigate();
-  const openThread = (threadId: ThreadId) =>
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(props.environmentId, threadId)),
-    });
   const totals = dashboard?.totals ?? null;
   const openCards = snapshot.tasks.filter((task) => task.status !== "done").length;
   const blocked = columns.find((column) => column.status === "blocked")?.count ?? 0;
@@ -157,7 +189,7 @@ export function DashboardView(props: {
     return index === -1 ? null : (DEPARTMENT_TONES[index % DEPARTMENT_TONES.length] ?? null);
   };
   const loading = (value: ReactNode) => (dashboard === null ? null : value);
-  const openWorktrees = query.data?.worktrees ?? [];
+  const openWorktrees = props.worktrees;
   const tasksToFinish = worktreeGroups(snapshot.tasks, openWorktrees).reduce(
     (total, group) => total + group.toFinish,
     0,
@@ -165,12 +197,12 @@ export function DashboardView(props: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-(--workspace-gutter-start) pt-1 pb-14">
-      {query.error !== null ? (
+      {props.error !== null ? (
         <p
           data-remix-tone="pink"
           className={cn(REMIX_CARD, "bg-(--tone-wash) px-3 py-2 text-sm font-medium")}
         >
-          Could not load run history: {query.error}
+          Could not load run history: {props.error}
         </p>
       ) : null}
 
@@ -314,7 +346,7 @@ export function DashboardView(props: {
                 tasks={snapshot.tasks}
                 onOpenCard={props.onOpenCard}
                 onOpenOrgChart={props.onOpenOrgChart}
-                onOpenThread={openThread}
+                onOpenThread={props.onOpenThread}
               />
             </Panel>
           ) : null}

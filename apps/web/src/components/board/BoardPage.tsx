@@ -589,7 +589,7 @@ function CompanyWorkspace(props: BoardPageProps & { readonly environmentId: Envi
   );
 }
 
-function CompanyLimitBanner(props: { readonly snapshot: BoardSnapshot }) {
+export function CompanyLimitBanner(props: { readonly snapshot: BoardSnapshot }) {
   const progress = limitProgress(
     props.snapshot.usage?.companyTokens ?? 0,
     props.snapshot.settings?.monthlyTokenLimit ?? null,
@@ -615,7 +615,7 @@ function CompanyLimitBanner(props: { readonly snapshot: BoardSnapshot }) {
   );
 }
 
-function MissionBanner(props: {
+export function MissionBanner(props: {
   readonly company: BoardCompany;
   readonly ceo: BoardAgent | null;
   readonly home: { readonly title: string; readonly workspaceRoot: string } | null;
