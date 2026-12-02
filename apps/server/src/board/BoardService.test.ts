@@ -1,5 +1,7 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no createHmac.
+import * as NodeCrypto from "node:crypto";
 import {
   BoardError,
   ChatAttachmentId,
@@ -7,7 +9,10 @@ import {
   ProviderInstanceId,
   type BoardAgentId,
   type BoardCompanyId,
+  type BoardDashboard,
   type BoardHireId,
+  type BoardRoutine,
+  type BoardRoutineSchedule,
   type BoardSnapshot,
   type BoardTaskId,
   type ChatAttachment,
@@ -225,7 +230,7 @@ const makeHarness = Effect.gen(function* () {
   });
   const layerWithPolicy = (document: ManagedPolicyDocument | undefined) =>
     BoardService.layer.pipe(
-      Layer.provideMerge(BoardStore.layer.pipe(Layer.provide(NodeCrypto.layer))),
+      Layer.provideMerge(BoardStore.layer.pipe(Layer.provide(PlatformNodeCrypto.layer))),
       Layer.provide(
         Layer.mergeAll(
           threads,
@@ -238,6 +243,7 @@ const makeHarness = Effect.gen(function* () {
           boardFiles,
           providerInstances,
           providerRegistry,
+          PlatformNodeCrypto.layer,
           Layer.succeed(
             ManagedPolicy.ManagedPolicy,
             ManagedPolicy.ManagedPolicy.of({
@@ -2572,6 +2578,7 @@ it.effect("a webhook routine adds a task per call, and comments on it while it i
           query: "",
           headers: {},
           bodyText: body,
+          body: new TextEncoder().encode(body),
         });
 
       const first = yield* call('{"service":"api"}');
@@ -2655,6 +2662,7 @@ it.effect("a policy that turns off webhooks also turns off webhook routines", ()
         query: "",
         headers: {},
         bodyText: "",
+        body: new Uint8Array(),
       });
       assert.deepEqual(blocked, { _tag: "blocked_by_policy" });
     }).pipe(
@@ -2665,6 +2673,173 @@ it.effect("a policy that turns off webhooks also turns off webhook routines", ()
         } as ManagedPolicyDocument),
       ),
     );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "a signed webhook routine refuses unsigned calls, skips filtered ones, and logs each",
+  () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      yield* Effect.gen(function* () {
+        const board = yield* BoardService.BoardService;
+        const { company, lead } = yield* createCompany(board);
+        yield* board.runCommand(
+          { type: "settings.update", settings: { companyId: company.id, autoDispatch: false } },
+          user,
+        );
+        const save = (webhookSecret?: string, id?: BoardRoutine["id"]) =>
+          board.runCommand(
+            {
+              type: "routine.upsert",
+              routine: {
+                ...(id === undefined ? {} : { id }),
+                companyId: company.id,
+                title: "Issue {{body.issue.title}}",
+                description: "Triage it.",
+                assigneeAgentId: lead.id,
+                schedule: {
+                  type: "webhook",
+                  signature: { header: "x-hub-signature-256", encoding: "hex", prefix: "sha256=" },
+                  filters: [{ path: "headers.x-github-event", op: "equals", value: "issues" }],
+                },
+                enabled: true,
+                ...(webhookSecret === undefined ? {} : { webhookSecret }),
+              },
+            },
+            user,
+          );
+        assert.include((yield* Effect.flip(save())).message, "signing secret");
+        const { routine } = yield* save("s3cret");
+        assert.isTrue(routine!.webhook!.hasSecret);
+        const path = routine!.webhook!.path;
+        const token = path.split("/").at(-1)!;
+        const sign = (text: string) =>
+          `sha256=${NodeCrypto.createHmac("sha256", "s3cret").update(text).digest("hex")}`;
+        const call = (event: string, body: string, signature?: string) =>
+          board.triggerRoutineWebhook({
+            hookId: routine!.id,
+            token,
+            method: "POST",
+            path,
+            query: "",
+            headers: {
+              "x-github-event": event,
+              ...(signature === undefined ? {} : { "x-hub-signature-256": signature }),
+            },
+            bodyText: body,
+            body: new TextEncoder().encode(body),
+          });
+        const issue = '{"issue":{"title":"Crash on save"}}';
+
+        assert.deepEqual(yield* call("issues", issue), { _tag: "rejected_signature" });
+        assert.deepEqual(yield* call("issues", issue, sign("{}")), { _tag: "rejected_signature" });
+        assert.include(yield* call("ping", "{}", sign("{}")), { outcome: "filtered" });
+        assert.include(yield* call("issues", issue, sign(issue)), { outcome: "accepted" });
+        const snapshot = yield* board.snapshot(company.id);
+        assert.isTrue(snapshot.tasks.some((task) => task.title === "Issue Crash on save"));
+
+        const { routineCalls } = yield* board.runCommand(
+          { type: "routine.calls", id: routine!.id },
+          user,
+        );
+        assert.deepEqual(
+          routineCalls?.map((entry) => entry.outcome),
+          ["created", "filtered", "rejected_signature", "rejected_signature"],
+        );
+        assert.include(routineCalls?.[1]?.detail, "headers.x-github-event");
+        // Saving without a secret keeps the saved one.
+        assert.isTrue((yield* save(undefined, routine!.id)).routine!.webhook!.hasSecret);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("agents manage scheduled routines in their reporting line, never webhooks", () =>
+  Effect.gen(function* () {
+    const harness = yield* makeHarness;
+    yield* Effect.gen(function* () {
+      const board = yield* BoardService.BoardService;
+      const { company, ceoId, lead, engineer } = yield* createCompany(board);
+      const { threadId } = yield* startTaskFor(board, company.id, "Plan the sprint", lead.id);
+      const asLead = { kind: "agent", threadId } as const;
+      const routine = (
+        assigneeAgentId: BoardAgentId | null,
+        schedule: BoardRoutineSchedule = { type: "weekdays", weekdays: [1] },
+      ) => ({
+        companyId: company.id,
+        title: "Weekly sync",
+        description: "",
+        assigneeAgentId,
+        schedule,
+        nextRunAt: "2026-12-07T09:00:00.000Z",
+        enabled: true,
+      });
+
+      const saved = yield* board.saveRoutine(routine(engineer.id), asLead);
+      assert.equal(saved.createdByAgentId, lead.id);
+      const overreach = yield* Effect.flip(board.saveRoutine(routine(ceoId), asLead));
+      assert.include(overreach.message, "reporting line");
+      const webhook = yield* Effect.flip(
+        board.saveRoutine(routine(engineer.id, { type: "webhook" }), asLead),
+      );
+      assert.include(webhook.message, "Only a person");
+      const { routine: personal } = yield* board.runCommand(
+        { type: "routine.upsert", routine: routine(null, { type: "webhook" }) },
+        user,
+      );
+      const takeover = yield* Effect.flip(
+        board.saveRoutine({ ...routine(engineer.id), id: personal!.id }, asLead),
+      );
+      assert.include(takeover.message, "Only a person");
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("the dashboard counts work sent back in review, on each employee's current model", () =>
+  Effect.gen(function* () {
+    const harness = yield* makeHarness;
+    yield* Effect.gen(function* () {
+      const board = yield* BoardService.BoardService;
+      const { company, engineer } = yield* createCompany(board);
+      yield* board.runCommand(
+        { type: "settings.update", settings: { companyId: company.id, autoDispatch: false } },
+        user,
+      );
+      const { task } = yield* board.runCommand(
+        {
+          type: "task.create",
+          task: { companyId: company.id, title: "Fix login", assigneeAgentId: engineer.id },
+        },
+        user,
+      );
+      for (const status of ["review", "todo", "review", "done"] as const) {
+        yield* board.updateTask({ id: task!.id, status }, user);
+      }
+      const reviewsOf = (dashboard: BoardDashboard) =>
+        dashboard.agents.find((entry) => entry.agentId === engineer.id)?.reviews;
+      const dashboard = () => board.dashboard({ companyId: company.id, utcOffsetMinutes: 0 });
+      assert.deepEqual(reviewsOf(yield* dashboard()), { approved: 1, sentBack: 1 });
+
+      // A new model starts a fresh record, so the advice is about the model in use.
+      yield* board.runCommand(
+        {
+          type: "agent.upsert",
+          agent: {
+            id: engineer.id,
+            companyId: company.id,
+            name: engineer.name,
+            title: engineer.title,
+            reportsToAgentId: engineer.reportsToAgentId,
+            skillIds: [],
+            instructions: "",
+            modelSelection: { ...model, model: "a-cheaper-model" },
+            runtimeMode: "full-access",
+          },
+        },
+        user,
+      );
+      assert.deepEqual(reviewsOf(yield* dashboard()), { approved: 0, sentBack: 0 });
+    }).pipe(Effect.provide(harness.layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

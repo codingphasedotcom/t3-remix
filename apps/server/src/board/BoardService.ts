@@ -50,6 +50,7 @@ import {
   type BoardTaskStatus,
   type BoardTaskUpdateInput,
   type BoardRoutine,
+  type BoardRoutineCallOutcome,
   type BoardRoutineUpsertInput,
   type BoardUsage,
   type BoardWorkLink,
@@ -69,6 +70,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Mac from "effect/crypto/Mac";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -88,6 +90,11 @@ import {
   ScheduledTaskWebhookOrigin,
   WEBHOOK_ROUTE_PREFIX,
 } from "../scheduledTasks/ScheduledTaskService.ts";
+import {
+  describeFailedWebhookFilter,
+  findFailedWebhookFilter,
+} from "../scheduledTasks/webhookFilter.ts";
+import { verifyWebhookSignature } from "../scheduledTasks/webhookVerification.ts";
 import { forkParked } from "../serverActivation.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as BoardAttachments from "./BoardAttachments.ts";
@@ -267,6 +274,11 @@ export class BoardService extends Context.Service<
     readonly assignmentForThread: (
       threadId: ThreadId,
     ) => Effect.Effect<BoardAssignment | null, BoardError>;
+    /** Adds or edits a routine. Agents may only manage scheduled routines in their reporting line. */
+    readonly saveRoutine: (
+      input: BoardRoutineUpsertInput,
+      actor: BoardActor,
+    ) => Effect.Effect<BoardRoutine, BoardError>;
     /** A request to a webhook routine's URL: adds its task, or comments on the one still open. */
     readonly triggerRoutineWebhook: (
       request: RoutineHookRequest,
@@ -303,6 +315,9 @@ const LEADING_NOTE_DATE = /^\d{4}-\d{2}-\d{2}(?:\s*\([^)]*\))?\s*[:\u2013\u2014-
 /** The tail of an installed skill's path; what is left names its folder. */
 const INSTALLED_SKILL_FILE = /[\\/]SKILL\.md$/;
 
+/** Review decisions older than this no longer shape an employee's model advice. */
+const REVIEW_WINDOW_DAYS = 30;
+
 function boardError(message: string, cause?: unknown): BoardError {
   return new BoardError({ message, ...(cause === undefined ? {} : { cause }) });
 }
@@ -319,6 +334,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const git = yield* GitWorkflowService.GitWorkflowService;
   const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
+  const mac = yield* Mac.Mac;
   const webhookPolicyOrganization = ManagedPolicy.deniedBy(
     yield* ManagedPolicy.ManagedPolicy,
     "webhookTasks",
@@ -555,13 +571,18 @@ const make = Effect.gen(function* () {
   const dashboard: BoardService["Service"]["dashboard"] = Effect.fn("BoardService.dashboard")(
     function* (input) {
       const company = yield* requireCompany(input.companyId);
+      const now = yield* store.now;
+      const since = DateTime.formatIso(
+        DateTime.subtract(DateTime.makeUnsafe(now), { days: REVIEW_WINDOW_DAYS }),
+      );
       return buildDashboard({
         companyId: company.id,
         agents: yield* store.listAgents(company.id),
         tasks: yield* store.listTasks(company.id),
         runs: yield* store.listRunFacts(company.id),
         tokenDays: yield* store.listThreadTokenDays(company.id, input.utcOffsetMinutes),
-        now: yield* store.now,
+        reviews: yield* store.listReviewOutcomes(company.id, since),
+        now,
         utcOffsetMinutes: input.utcOffsetMinutes,
       });
     },
@@ -1537,6 +1558,7 @@ const make = Effect.gen(function* () {
         webhook: null,
         enabled: routine.enabled,
         lastTaskId: null,
+        createdByAgentId: null,
         createdAt: at,
         updatedAt: at,
       });
@@ -1584,12 +1606,12 @@ const make = Effect.gen(function* () {
         reviewerAgentId,
         parentTaskId: input.parentTaskId ?? null,
         createdByAgentId: actingAs?.id ?? null,
+        waitsOnTaskIds: waitsOn,
       });
       if (actor.kind === "agent") {
         yield* systemComment(id, `Created by ${actorLabel(actingAs, actor)}.`);
       }
       if (waitsOn.length > 0) {
-        yield* store.setTaskDependencies(id, waitsOn);
         const tasks = (yield* store.listTasks(company.id)).map((stored) => stored.task);
         const waiting = boardTaskWaitingOn((yield* requireTask(id)).task, tasks);
         if (waiting.length > 0) {
@@ -2128,53 +2150,90 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const upsertRoutine = Effect.fn("BoardService.upsertRoutine")(function* (
-    input: BoardRoutineUpsertInput,
-  ) {
-    const company = yield* requireCompany(input.companyId);
-    yield* assertAgentsInCompany(yield* store.listAgents(company.id), [input.assigneeAgentId]);
-    const existing = input.id === undefined ? null : yield* store.getRoutine(input.id);
-    if (existing !== null && existing.companyId !== company.id) {
-      return yield* boardError("That routine belongs to another company.");
-    }
-    const webhook = input.schedule.type === "webhook";
-    // Under the policy an existing webhook routine can still be edited or turned off, not on.
-    if (
-      webhook &&
-      webhookPolicyOrganization !== undefined &&
-      (existing?.schedule.type !== "webhook" || input.enabled)
-    ) {
-      return yield* boardError(
-        managedPolicyDeniedMessage(webhookPolicyOrganization, "webhook routines"),
-      );
-    }
-    const requested = input.nextRunAt ?? existing?.nextRunAt ?? null;
-    if (!webhook && requested === null) return yield* boardError("Pick when it runs next.");
-    const at = yield* store.now;
-    const routine: BoardRoutine = {
-      id: existing?.id ?? BoardRoutineId.make(yield* store.newId("board-routine")),
-      companyId: company.id,
-      title: input.title,
-      description: input.description,
-      assigneeAgentId: input.assignedToUser === true ? null : input.assigneeAgentId,
-      assignedToUser: input.assignedToUser ?? false,
-      schedule: input.schedule,
-      nextRunAt: requested === null ? null : firstRoutineRunAt(input.schedule, requested),
-      webhook: null,
-      enabled: input.enabled,
-      lastTaskId: existing?.lastTaskId ?? null,
-      createdAt: existing?.createdAt ?? at,
-      updatedAt: at,
-    };
-    yield* store.upsertRoutine(routine);
-    if (!webhook) {
-      if (existing?.webhook) yield* store.setRoutineWebhookToken(routine.id, null);
-    } else if (existing?.webhook == null || input.newWebhookUrl === true) {
-      yield* store.setRoutineWebhookToken(routine.id, yield* store.newSecret(24));
-    }
-    yield* notify(company.id);
-    return (yield* listRoutines(company.id)).find((saved) => saved.id === routine.id) ?? routine;
-  });
+  const saveRoutine: BoardService["Service"]["saveRoutine"] = Effect.fn("BoardService.saveRoutine")(
+    function* (input, actor) {
+      const company = yield* requireCompany(input.companyId);
+      const agents = yield* store.listAgents(company.id);
+      yield* assertAgentsInCompany(agents, [input.assigneeAgentId]);
+      const existing = input.id === undefined ? null : yield* store.getRoutine(input.id);
+      if (existing !== null && existing.companyId !== company.id) {
+        return yield* boardError("That routine belongs to another company.");
+      }
+      const webhook = input.schedule.type === "webhook";
+      const actingAs = yield* actingAgent(actor, company.id);
+      if (actor.kind === "agent") {
+        // A webhook URL lets anyone who has it put work on the board, so only a person sets one up.
+        if (webhook || existing?.schedule.type === "webhook") {
+          return yield* boardError("Only a person can set up or change a webhook routine.");
+        }
+        if (existing !== null && actingAs !== null) {
+          const mine =
+            existing.createdByAgentId === actingAs.id ||
+            existing.assigneeAgentId === actingAs.id ||
+            assignableBy(company, agents, actingAs).some(
+              (agent) => agent.id === existing.assigneeAgentId,
+            );
+          if (!mine) {
+            return yield* boardError(
+              "You can only change routines you added or that belong to you or your reports.",
+            );
+          }
+        }
+        yield* assertMayAssign(company, agents, actingAs, [input.assigneeAgentId]);
+      }
+      // Under the policy an existing webhook routine can still be edited or turned off, not on.
+      if (
+        webhook &&
+        webhookPolicyOrganization !== undefined &&
+        (existing?.schedule.type !== "webhook" || input.enabled)
+      ) {
+        return yield* boardError(
+          managedPolicyDeniedMessage(webhookPolicyOrganization, "webhook routines"),
+        );
+      }
+      const signed =
+        input.schedule.type === "webhook" && (input.schedule.signature ?? null) !== null;
+      const saved =
+        existing === null
+          ? { token: null, secret: null }
+          : yield* store.routineWebhookCredentials(existing.id);
+      if (signed && input.webhookSecret === undefined && saved.secret === null) {
+        return yield* boardError("Add the signing secret, or turn off the signature check.");
+      }
+      const requested = input.nextRunAt ?? existing?.nextRunAt ?? null;
+      if (!webhook && requested === null) return yield* boardError("Pick when it runs next.");
+      const at = yield* store.now;
+      const routine: BoardRoutine = {
+        id: existing?.id ?? BoardRoutineId.make(yield* store.newId("board-routine")),
+        companyId: company.id,
+        title: input.title,
+        description: input.description,
+        assigneeAgentId: input.assignedToUser === true ? null : input.assigneeAgentId,
+        assignedToUser: input.assignedToUser ?? false,
+        schedule: input.schedule,
+        nextRunAt: requested === null ? null : firstRoutineRunAt(input.schedule, requested),
+        webhook: null,
+        enabled: input.enabled,
+        lastTaskId: existing?.lastTaskId ?? null,
+        createdByAgentId: existing === null ? (actingAs?.id ?? null) : existing.createdByAgentId,
+        createdAt: existing?.createdAt ?? at,
+        updatedAt: at,
+      };
+      yield* store.upsertRoutine(routine);
+      if (!webhook) {
+        if (saved.token !== null) yield* store.setRoutineWebhookToken(routine.id, null);
+      } else if (saved.token === null || input.newWebhookUrl === true) {
+        yield* store.setRoutineWebhookToken(routine.id, yield* store.newSecret(24));
+      }
+      if (!signed) {
+        if (saved.secret !== null) yield* store.setRoutineWebhookSecret(routine.id, null);
+      } else if (input.webhookSecret !== undefined) {
+        yield* store.setRoutineWebhookSecret(routine.id, input.webhookSecret);
+      }
+      yield* notify(company.id);
+      return (yield* listRoutines(company.id)).find((found) => found.id === routine.id) ?? routine;
+    },
+  );
 
   const deleteRoutine = Effect.fn("BoardService.deleteRoutine")(function* (id: BoardRoutineId) {
     const routine = yield* store.getRoutine(id);
@@ -2236,7 +2295,11 @@ const make = Effect.gen(function* () {
   });
 
   const ROUTINE_HOOK_CALLS_PER_MINUTE = 30;
-  const hookCalls = yield* Ref.make(new Map<BoardRoutineId, ReadonlyArray<number>>());
+  const ROUTINE_CALL_BODY_PREVIEW = 4000;
+  // Calls in the last minute per routine; a run of rejected calls is logged once a minute.
+  const hookWindows = yield* Ref.make(
+    new Map<BoardRoutineId, { readonly calls: ReadonlyArray<number>; readonly loggedAt: number }>(),
+  );
   // The relay retries a delivery it isn't sure arrived; recent ids turn the retry into a no-op.
   const seenRelayDeliveries = yield* Ref.make<ReadonlyArray<string>>([]);
 
@@ -2245,7 +2308,10 @@ const make = Effect.gen(function* () {
   )(function* (request) {
     if (webhookPolicyOrganization !== undefined) return { _tag: "blocked_by_policy" } as const;
     const routine = yield* store.getRoutine(BoardRoutineId.make(request.hookId));
-    const token = routine === null ? null : yield* store.routineWebhookToken(routine.id);
+    const { token, secret } =
+      routine === null
+        ? { token: null, secret: null }
+        : yield* store.routineWebhookCredentials(routine.id);
     // A wrong token looks like an unknown hook, so the URL doesn't reveal which routines exist.
     if (
       routine === null ||
@@ -2255,7 +2321,7 @@ const make = Effect.gen(function* () {
     ) {
       return { _tag: "not_found" } as const;
     }
-    if (!routine.enabled) return { _tag: "disabled" } as const;
+    const schedule = routine.schedule;
     const relayId = request.relayDeliveryId;
     if (relayId !== undefined) {
       const seen = yield* Ref.modify(seenRelayDeliveries, (ids) =>
@@ -2264,20 +2330,80 @@ const make = Effect.gen(function* () {
       if (seen) return { _tag: "accepted", deliveryId: relayId, outcome: "duplicate" } as const;
     }
     const at = yield* store.now;
+    const record = (
+      outcome: BoardRoutineCallOutcome,
+      detail: string | null,
+      taskId?: BoardTaskId,
+    ) =>
+      store.newId("board-routine-call").pipe(
+        Effect.flatMap((id) =>
+          store.insertRoutineCall({
+            id,
+            routineId: routine.id,
+            receivedAt: at,
+            outcome,
+            detail,
+            bodyPreview: request.bodyText.slice(0, ROUTINE_CALL_BODY_PREVIEW),
+            taskId: taskId ?? null,
+          }),
+        ),
+      );
+
     const now = Date.parse(at);
-    const allowed = yield* Ref.modify(hookCalls, (calls) => {
-      const recent = (calls.get(routine.id) ?? []).filter((time) => now - time < 60_000);
-      if (recent.length >= ROUTINE_HOOK_CALLS_PER_MINUTE) return [false, calls];
-      return [true, new Map(calls).set(routine.id, [...recent, now])];
+    const slot = yield* Ref.modify(hookWindows, (windows) => {
+      const current = windows.get(routine.id);
+      const calls = (current?.calls ?? []).filter((time) => now - time < 60_000);
+      const loggedAt = current?.loggedAt ?? 0;
+      if (calls.length < ROUTINE_HOOK_CALLS_PER_MINUTE) {
+        return ["allowed", new Map(windows).set(routine.id, { calls: [...calls, now], loggedAt })];
+      }
+      return now - loggedAt >= 60_000
+        ? ["log", new Map(windows).set(routine.id, { calls, loggedAt: now })]
+        : ["quiet", windows];
     });
-    if (!allowed) return { _tag: "rate_limited", outcome: "rate_limited" } as const;
+    if (slot !== "allowed") {
+      if (slot === "log") {
+        yield* record(
+          "rate_limited",
+          `Over ${ROUTINE_HOOK_CALLS_PER_MINUTE} calls in a minute; the rest of that minute's calls were dropped.`,
+        );
+      }
+      return { _tag: "rate_limited", outcome: "rate_limited" } as const;
+    }
+    if (!routine.enabled) {
+      yield* record("disabled", "The routine is turned off.");
+      return { _tag: "disabled" } as const;
+    }
+    const signature = schedule.signature ?? null;
+    if (signature !== null) {
+      const verified =
+        secret !== null &&
+        (yield* verifyWebhookSignature({
+          signature,
+          secret,
+          headers: request.headers,
+          body: request.body,
+        }).pipe(Effect.provideService(Mac.Mac, mac)));
+      if (!verified) {
+        yield* record(
+          "rejected_signature",
+          secret === null
+            ? "No signing secret is saved."
+            : `The ${signature.header} signature didn't match the signing secret.`,
+        );
+        return { _tag: "rejected_signature" } as const;
+      }
+    }
+    const failed = findFailedWebhookFilter(schedule.filters ?? [], request);
+    if (failed !== null) {
+      yield* record("filtered", describeFailedWebhookFilter(failed));
+      return { _tag: "accepted", deliveryId: routine.id, outcome: "filtered" } as const;
+    }
 
     // Unpredictable, so request text can't close the frame around it.
     const rendered = renderRoutineHook(routine, request, yield* store.newSecret(8));
     if (rendered === null) {
-      yield* Effect.logWarning("A routine webhook request was too long to give an agent", {
-        routineId: routine.id,
-      });
+      yield* record("too_long", "The task would be too long to give an agent.");
       return { _tag: "accepted", deliveryId: routine.id, outcome: "prompt_too_long" } as const;
     }
     const previous = routine.lastTaskId === null ? null : yield* store.getTask(routine.lastTaskId);
@@ -2286,6 +2412,7 @@ const make = Effect.gen(function* () {
         previous.task.id,
         `The routine's webhook was called again while this task is open.\n\n${rendered.update}`,
       );
+      yield* record("commented", null, previous.task.id);
       yield* notify(routine.companyId);
       return { _tag: "accepted", deliveryId: previous.task.id, outcome: "accepted" } as const;
     }
@@ -2301,6 +2428,7 @@ const make = Effect.gen(function* () {
     );
     yield* systemComment(task.id, `Created by the routine "${routine.title}" from its webhook.`);
     yield* store.upsertRoutine({ ...routine, lastTaskId: task.id, updatedAt: at });
+    yield* record("created", null, task.id);
     yield* notify(routine.companyId);
     return { _tag: "accepted", deliveryId: task.id, outcome: "accepted" } as const;
   });
@@ -3174,11 +3302,15 @@ const make = Effect.gen(function* () {
       case "settings.update":
         return updateSettings(command.settings).pipe(Effect.map((settings) => ({ settings })));
       case "routine.upsert":
-        return upsertRoutine(command.routine).pipe(Effect.map((routine) => ({ routine })));
+        return saveRoutine(command.routine, actor).pipe(Effect.map((routine) => ({ routine })));
       case "routine.delete":
         return deleteRoutine(command.id).pipe(Effect.as({}));
       case "routine.run":
         return runRoutineNow(command.id).pipe(Effect.map((task) => ({ task })));
+      case "routine.calls":
+        return store
+          .listRoutineCalls(command.id)
+          .pipe(Effect.map((routineCalls) => ({ routineCalls })));
     }
   };
 
@@ -3202,6 +3334,7 @@ const make = Effect.gen(function* () {
     readSkill,
     runCommand,
     assignmentForThread,
+    saveRoutine,
     triggerRoutineWebhook,
   });
 });

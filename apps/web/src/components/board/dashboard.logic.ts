@@ -72,6 +72,35 @@ export interface EmployeeRow {
   readonly openCards: number;
   readonly doneCards: number;
   readonly stats: BoardRunStats;
+  readonly reviews: ReviewCounts;
+}
+
+export interface ReviewCounts {
+  readonly approved: number;
+  readonly sentBack: number;
+}
+
+const NO_REVIEWS: ReviewCounts = { approved: 0, sentBack: 0 };
+
+/** Share of reviewed work sent back to be redone; null before anything was reviewed. */
+export function sentBackRate(reviews: ReviewCounts): number | null {
+  const reviewed = reviews.approved + reviews.sentBack;
+  return reviewed === 0 ? null : reviews.sentBack / reviewed;
+}
+
+/** Below this many decisions, a rate says more about luck than about the model. */
+const ADVICE_MIN_REVIEWS = 5;
+
+/**
+ * Whether an employee's review record suggests another model: almost never sent back means a
+ * cheaper model may do the job, often sent back means it needs a stronger one.
+ */
+export function modelAdvice(reviews: ReviewCounts): "cheaper" | "stronger" | null {
+  if (reviews.approved + reviews.sentBack < ADVICE_MIN_REVIEWS) return null;
+  const rate = sentBackRate(reviews) ?? 0;
+  if (rate <= 0.1) return "cheaper";
+  if (rate >= 0.4) return "stronger";
+  return null;
 }
 
 /** Everyone in org-chart order, with their cards from the board and runs from the dashboard. */
@@ -81,7 +110,7 @@ export function employeeRows(
 ): ReadonlyArray<EmployeeRow> {
   const company = snapshot.company;
   if (company === null) return [];
-  const statsByAgent = new Map(dashboard?.agents.map((entry) => [entry.agentId, entry.stats]));
+  const statsByAgent = new Map(dashboard?.agents.map((entry) => [entry.agentId, entry]));
   return orgChartRows(snapshot.agents, company.ceoAgentId).map(({ agent }) => {
     const assigned = snapshot.tasks.filter((task) => task.assigneeAgentId === agent.id);
     const working = snapshot.threads.some(
@@ -94,7 +123,8 @@ export function employeeRows(
       activity: agent.paused ? "paused" : working ? "working" : "idle",
       openCards: assigned.filter((task) => task.status !== "done").length,
       doneCards: assigned.filter((task) => task.status === "done").length,
-      stats: statsByAgent.get(agent.id) ?? EMPTY_RUN_STATS,
+      stats: statsByAgent.get(agent.id)?.stats ?? EMPTY_RUN_STATS,
+      reviews: statsByAgent.get(agent.id)?.reviews ?? NO_REVIEWS,
     };
   });
 }

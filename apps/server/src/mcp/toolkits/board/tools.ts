@@ -6,6 +6,7 @@ import {
   BoardDepartmentId,
   BoardHire,
   BoardHireId,
+  BoardRoutineId,
   BoardRunKind,
   BoardSkill,
   BoardSkillId,
@@ -16,6 +17,7 @@ import {
   BoardWorkLink,
   BoardWorkLinkKind,
   BoardWorkLinkStatus,
+  IsoDateTime,
   OrchestratorMcpFailure,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
@@ -321,6 +323,69 @@ const BoardReadSkillTool = Tool.make("board_read_skill", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
+const EveryDays = Schema.Struct({
+  type: Schema.Literal("every"),
+  days: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 365 })),
+});
+const OnWeekdays = Schema.Struct({
+  type: Schema.Literal("weekdays"),
+  weekdays: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))).check(
+    Schema.isMinLength(1),
+  ),
+});
+
+const RoutineSummary = Schema.Struct({
+  id: BoardRoutineId,
+  title: Schema.String,
+  description: Schema.String,
+  assigneeAgentId: Schema.NullOr(BoardAgentId),
+  schedule: Schema.Union([
+    EveryDays,
+    OnWeekdays,
+    Schema.Struct({ type: Schema.Literal("webhook") }),
+  ]),
+  nextRunAt: Schema.NullOr(IsoDateTime),
+  enabled: Schema.Boolean,
+});
+
+const BoardListRoutinesTool = Tool.make("board_list_routines", {
+  ...shared,
+  description:
+    "List the company's routines: tasks the board adds on a schedule, such as a weekly review, or when a webhook calls.",
+  parameters: Schema.Struct({ companyId: CompanyIdParam }),
+  success: Schema.Struct({
+    routines: Schema.Array(RoutineSummary),
+    timeZone: Schema.String.annotate({ description: "The zone routine times are in." }),
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const BoardSaveRoutineTool = Tool.make("board_save_routine", {
+  ...shared,
+  description:
+    "Add a routine, or change one by passing routineId. Each run adds the task to the board for its assignee, unless the last one is still open. Only a person can set up webhook routines.",
+  parameters: Schema.Struct({
+    companyId: CompanyIdParam,
+    routineId: Schema.optional(BoardRoutineId),
+    title: TrimmedNonEmptyString.annotate({ description: "The title each task gets." }),
+    description: Schema.optional(Schema.String).annotate({
+      description: "What each task asks for and what done looks like.",
+    }),
+    assigneeAgentId: Schema.optional(Schema.NullOr(BoardAgentId)).annotate({
+      description: "You or someone you manage; defaults to you. Null puts each task in Ideas.",
+    }),
+    schedule: Schema.Union([EveryDays, OnWeekdays]).annotate({
+      description: "Every N days, or on listed weekdays (0 is Sunday).",
+    }),
+    timeOfDay: Schema.optional(
+      TrimmedNonEmptyString.check(Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/)),
+    ).annotate({ description: "HH:MM in the routine time zone. Defaults to 09:00 for a new one." }),
+    enabled: Schema.optional(Schema.Boolean).annotate({ description: "False pauses it." }),
+  }),
+  success: Schema.Struct({ routine: RoutineSummary }),
+}).annotate(Tool.Destructive, false);
+
 export const BoardToolkit = Toolkit.make(
   BoardListAgentsTool,
   BoardListTasksTool,
@@ -335,4 +400,6 @@ export const BoardToolkit = Toolkit.make(
   BoardSearchTasksTool,
   BoardReadSkillTool,
   BoardLinkWorkTool,
+  BoardListRoutinesTool,
+  BoardSaveRoutineTool,
 );

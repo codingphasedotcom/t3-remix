@@ -13,7 +13,7 @@ import type {
 
 import * as DateTime from "effect/DateTime";
 
-import type { RunFact, StoredTask, ThreadTokenDay } from "./BoardStore.ts";
+import type { ReviewOutcome, RunFact, StoredTask, ThreadTokenDay } from "./BoardStore.ts";
 
 const DASHBOARD_DAYS = 14;
 
@@ -88,6 +88,7 @@ export function buildDashboard(input: {
   readonly tasks: ReadonlyArray<StoredTask>;
   readonly runs: ReadonlyArray<RunFact>;
   readonly tokenDays: ReadonlyArray<ThreadTokenDay>;
+  readonly reviews: ReadonlyArray<ReviewOutcome>;
   readonly now: string;
   readonly utcOffsetMinutes: number;
 }): BoardDashboard {
@@ -151,6 +152,18 @@ export function buildDashboard(input: {
     if (day !== undefined) day.tokens += row.input + row.output;
   }
 
+  // Only decisions on the model an employee uses now, so advice follows a model change.
+  const reviewsByAgent = new Map<BoardAgentId, { approved: number; sentBack: number }>();
+  for (const review of input.reviews) {
+    const selection = agentModels.get(review.agentId);
+    if (selection === undefined) continue;
+    if (review.modelKey !== `${selection.instanceId}:${selection.model}`) continue;
+    const counts = reviewsByAgent.get(review.agentId) ?? { approved: 0, sentBack: 0 };
+    if (review.sentBack) counts.sentBack += 1;
+    else counts.approved += 1;
+    reviewsByAgent.set(review.agentId, counts);
+  }
+
   const cycleTimes: Array<number> = [];
   for (const { task, statusChangedAt } of input.tasks) {
     if (task.status !== "done") continue;
@@ -162,7 +175,11 @@ export function buildDashboard(input: {
   return {
     companyId: input.companyId,
     totals: finish(totals),
-    agents: [...byAgent].map(([agentId, stats]) => ({ agentId, stats: finish(stats) })),
+    agents: [...byAgent].map(([agentId, stats]) => ({
+      agentId,
+      stats: finish(stats),
+      reviews: reviewsByAgent.get(agentId) ?? { approved: 0, sentBack: 0 },
+    })),
     models: [...byModel.values()]
       .map((entry) => ({
         modelSelection: entry.modelSelection,

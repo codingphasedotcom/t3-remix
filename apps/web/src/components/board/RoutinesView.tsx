@@ -8,6 +8,11 @@ import type {
   BoardTaskId,
   EnvironmentId,
 } from "@t3tools/contracts";
+import {
+  parseWebhookFilterDrafts,
+  webhookFilterDrafts,
+  type WebhookFilterDraft,
+} from "@t3tools/client-runtime/scheduled-task-webhook";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { CopyIcon, PencilIcon, PlayIcon, PlusIcon, RepeatIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
@@ -58,6 +63,16 @@ import {
   RemixIconTile,
   RemixTitle,
 } from "./RemixSurface";
+import {
+  filledFilterDrafts,
+  NO_SIGNATURE,
+  RoutineCalls,
+  signatureDraft,
+  signatureFromDraft,
+  WebhookFiltersField,
+  WebhookSignatureField,
+  type SignatureDraft,
+} from "./RoutineWebhookFields";
 
 interface RoutineDraft {
   readonly id: BoardRoutineId | null;
@@ -74,6 +89,10 @@ interface RoutineDraft {
   readonly time: string;
   readonly enabled: boolean;
   readonly webhook: BoardRoutineWebhook | null;
+  readonly signature: SignatureDraft;
+  /** A new signing secret; empty keeps the saved one. */
+  readonly secret: string;
+  readonly filters: ReadonlyArray<WebhookFilterDraft>;
 }
 
 const pad = (value: number) => String(value).padStart(2, "0");
@@ -94,6 +113,9 @@ function draftFromRoutine(routine: BoardRoutine): RoutineDraft {
     time: next === null ? "09:00" : `${pad(next.getHours())}:${pad(next.getMinutes())}`,
     enabled: routine.enabled,
     webhook: routine.webhook,
+    signature: signatureDraft(schedule.type === "webhook" ? schedule.signature : null),
+    secret: "",
+    filters: webhookFilterDrafts(schedule.type === "webhook" ? schedule.filters : undefined),
   };
 }
 
@@ -110,8 +132,16 @@ function draftSchedule(draft: RoutineDraft): {
   readonly nextRunAt?: string;
 } {
   switch (draft.repeat) {
-    case "webhook":
-      return { schedule: { type: "webhook" } };
+    case "webhook": {
+      const parsed = parseWebhookFilterDrafts(filledFilterDrafts(draft.filters));
+      return {
+        schedule: {
+          type: "webhook",
+          signature: signatureFromDraft(draft.signature),
+          filters: "filters" in parsed ? parsed.filters : [],
+        },
+      };
+    }
     case "weekdays":
       return {
         schedule: { type: "weekdays", weekdays: draft.weekdays },
@@ -174,6 +204,9 @@ export function RoutinesView(props: {
     time: "09:00",
     enabled: true,
     webhook: null,
+    signature: NO_SIGNATURE,
+    secret: "",
+    filters: [],
   });
 
   return (
@@ -210,6 +243,7 @@ export function RoutinesView(props: {
           ) : null}
           {snapshot.routines.map((routine) => {
             const assignee = agentById(snapshot.agents, routine.assigneeAgentId);
+            const creator = agentById(snapshot.agents, routine.createdByAgentId);
             // The task it last created dates the last run; a routine keeps no other history.
             const lastTask = snapshot.tasks.find((task) => task.id === routine.lastTaskId) ?? null;
             return (
@@ -236,6 +270,12 @@ export function RoutinesView(props: {
                     )}
                     {routine.nextRunAt !== null ? (
                       <> · next {new Date(routine.nextRunAt).toLocaleString()}</>
+                    ) : null}
+                    {creator !== null ? (
+                      <>
+                        {" "}
+                        · added by <AgentName agent={creator} />
+                      </>
                     ) : null}
                   </span>
                   {routine.description ? (
@@ -322,6 +362,11 @@ export function RoutinesView(props: {
               environmentId={props.environmentId}
               draft={draft}
               snapshot={snapshot}
+              runCommand={props.runCommand}
+              onOpenTask={(taskId) => {
+                setDraft(null);
+                props.onOpenCard(taskId);
+              }}
               onClose={() => setDraft(null)}
               onSave={async (next, options) => {
                 const saved = await props.runCommand({
@@ -336,6 +381,11 @@ export function RoutinesView(props: {
                     ...draftSchedule(next),
                     enabled: next.enabled,
                     ...(options?.newWebhookUrl ? { newWebhookUrl: true } : {}),
+                    ...(next.repeat === "webhook" &&
+                    next.signature.choice !== "none" &&
+                    next.secret.trim() !== ""
+                      ? { webhookSecret: next.secret.trim() }
+                      : {}),
                   },
                 });
                 const routine = saved?.routine;
@@ -362,6 +412,8 @@ function RoutineForm(props: {
   readonly environmentId: EnvironmentId;
   readonly draft: RoutineDraft;
   readonly snapshot: BoardSnapshot;
+  readonly runCommand: RunBoardCommand;
+  readonly onOpenTask: (taskId: BoardTaskId) => void;
   readonly onClose: () => void;
   readonly onSave: (
     draft: RoutineDraft,
@@ -378,6 +430,19 @@ function RoutineForm(props: {
     ["weekdays", "On chosen weekdays"],
     ["webhook", "When a webhook is called"],
   ]);
+  const filters = parseWebhookFilterDrafts(filledFilterDrafts(draft.filters));
+  const filterError = "error" in filters ? filters.error : null;
+  const signing = draft.signature.choice !== "none";
+  const webhookProblem =
+    draft.repeat !== "webhook"
+      ? null
+      : filterError !== null
+        ? filterError
+        : signing && signatureFromDraft(draft.signature) === null
+          ? "Enter the header the service puts its signature in."
+          : signing && draft.secret.trim() === "" && props.draft.webhook?.hasSecret !== true
+            ? "Add the signing secret from the service's webhook settings."
+            : null;
   const validTime =
     draft.repeat === "webhook" ||
     (draft.repeat === "weekdays"
@@ -541,6 +606,25 @@ function RoutineForm(props: {
                   {"{{query.name}}"} in the title or description to fill in values from the request.
                   A description without them gets the request body.
                 </p>
+                <WebhookSignatureField
+                  value={draft.signature}
+                  secret={draft.secret}
+                  hasSecret={props.draft.webhook?.hasSecret === true}
+                  onChange={(signature) => setDraft({ ...draft, signature })}
+                  onSecretChange={(secret) => setDraft({ ...draft, secret })}
+                />
+                <WebhookFiltersField
+                  filters={draft.filters}
+                  error={filterError}
+                  onChange={(next) => setDraft({ ...draft, filters: next })}
+                />
+                {savedWebhook && draft.id !== null ? (
+                  <RoutineCalls
+                    routineId={draft.id}
+                    runCommand={props.runCommand}
+                    onOpenTask={props.onOpenTask}
+                  />
+                ) : null}
               </div>
             )}
             <div className="flex items-center justify-between gap-3">
@@ -558,7 +642,9 @@ function RoutineForm(props: {
         <RemixButton onClick={props.onClose}>Cancel</RemixButton>
         <RemixButton
           variant="go"
-          disabled={saving || draft.title.trim().length === 0 || !validTime}
+          disabled={
+            saving || draft.title.trim().length === 0 || !validTime || webhookProblem !== null
+          }
           onClick={() => void submit()}
         >
           {draft.id === null ? "Add routine" : "Save"}

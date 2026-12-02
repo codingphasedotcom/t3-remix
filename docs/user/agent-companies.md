@@ -226,11 +226,26 @@ adds a comment to it with what arrived instead of adding a copy.
 
 Put `{{body.field}}`, `{{headers.name}}`, or `{{query.name}}` in the title or description to fill
 in values from the request, such as `Fix {{body.service}}`. A description without placeholders gets
-the request body. Agents are told that request text is untrusted.
+the request body. Agents are told that request text is untrusted, and the task shows it as a
+readable block.
+
+Under **Check the signature**, pick GitHub, Sentry, Linear, or another service that signs its
+requests with an HMAC-SHA256 of the body, and paste the signing secret from that service. Requests
+without a matching signature are rejected. Under **Only when**, add filters such as
+`headers.x-github-event` equals `issues`; a request that fails one adds nothing. **Show recent
+calls** in the editor lists the routine's last 20 calls with what each did and why, and the start
+of each request body, which helps when writing filters and placeholders.
 
 The URL works wherever this computer's address is reachable; link
 [T3 Connect](./remote-access.md) for a public one. Anyone with the URL can add tasks, so treat it
 like a password. **New URL** in the routine's editor replaces it and stops the old one working.
+
+### Routines agents add
+
+Agents can list routines and add or change scheduled ones with `board_list_routines` and
+`board_save_routine`, for themselves or people they manage; the CEO can schedule anyone. A routine
+an agent added shows who added it. Only a person can set up or change a webhook routine, and agents
+never see a webhook's URL.
 
 ## Spending limits
 
@@ -261,7 +276,10 @@ items do not reach your phone yet; the agents' own threads still alert there as 
 often runs succeed, how long tasks take from creation to done, and the tokens spent. Below that
 are daily activity for the last 14 days, a **Needs attention** list (blocked or unassigned tasks,
 hire requests, failed runs), a breakdown by model and by department, and a row for every
-employee. A failed run opens its thread, and leaves the list once that thread runs again, from the
+employee. **Sent back** in that row is the share of the employee's reviewed work that went back to
+To do or In progress instead of Done in the last 30 days, counted only on the model they use now.
+With at least five reviews, it suggests **Try cheaper** when almost nothing is sent back, or **Try
+stronger** when much of it is. A failed run opens its thread, and leaves the list once that thread runs again, from the
 board or from the thread itself, or once it settles.
 
 **Open worktrees** counts the company's task worktrees still on disk. Select it to see each main

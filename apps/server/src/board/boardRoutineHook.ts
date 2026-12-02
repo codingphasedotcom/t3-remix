@@ -15,6 +15,8 @@ const ROUTINE_HOOK_DESCRIPTION_LIMIT = 64 * 1024;
 export interface RoutineHookRequest extends WebhookRequest {
   readonly hookId: string;
   readonly token: string;
+  /** The raw bytes, which a signature is checked against. */
+  readonly body: Uint8Array;
   readonly relayDeliveryId?: string;
 }
 
@@ -22,9 +24,10 @@ export type RoutineHookResult =
   | {
       readonly _tag: "accepted";
       readonly deliveryId: string;
-      readonly outcome: "accepted" | "duplicate" | "prompt_too_long";
+      readonly outcome: "accepted" | "duplicate" | "filtered" | "prompt_too_long";
     }
   | { readonly _tag: "not_found" }
+  | { readonly _tag: "rejected_signature" }
   | { readonly _tag: "disabled" }
   | { readonly _tag: "blocked_by_policy" }
   | { readonly _tag: "rate_limited"; readonly outcome: "rate_limited" };
@@ -44,6 +47,14 @@ export const routineHookTokenMatches = (expected: string, given: string) =>
 const local = (iso: string) =>
   DateTime.makeZonedUnsafe(iso, { timeZone: DateTime.zoneMakeLocal() });
 const weekdayOf = (time: DateTime.Zoned) => DateTime.toParts(time).weekDay;
+
+/** The next `time` (HH:MM) after `now` in the server's time zone, today or tomorrow. */
+export function nextTimeOfDay(time: string, now: string): string {
+  const [hour = 9, minute = 0] = time.split(":").map(Number);
+  const today = DateTime.setParts(local(now), { hour, minute, second: 0, millisecond: 0 });
+  const passed = DateTime.toEpochMillis(today) <= DateTime.toEpochMillis(DateTime.makeUnsafe(now));
+  return DateTime.formatIso(passed ? DateTime.add(today, { days: 1 }) : today);
+}
 
 /** The first run at or after `requested` that the schedule allows; null for a webhook. */
 export function firstRoutineRunAt(

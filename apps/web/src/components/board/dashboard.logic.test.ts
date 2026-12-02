@@ -21,6 +21,7 @@ import {
   employeeRows,
   formatSpan,
   hasAttentionItems,
+  modelAdvice,
   priorityTasks,
   recentThreads,
   successRate,
@@ -145,6 +146,7 @@ const dashboard: BoardDashboard = {
         finishedRunMs: 90_000,
         tokens: { input: 1_000, cachedInput: 400, output: 200 },
       },
+      reviews: { approved: 3, sentBack: 1 },
     },
   ],
   models: [],
@@ -173,6 +175,7 @@ describe("employeeRows", () => {
       ["grace", "Engineer", "paused", 1, 0],
     ]);
     expect(rows[1]?.stats.runs).toBe(4);
+    expect(rows[1]?.reviews).toEqual({ approved: 3, sentBack: 1 });
     expect(rows[2]?.stats).toBe(EMPTY_RUN_STATS);
   });
 
@@ -182,6 +185,15 @@ describe("employeeRows", () => {
       ["Executive", 1, 0, 0],
       ["Engineering", 2, 2, 1_200],
     ]);
+  });
+});
+
+describe("modelAdvice", () => {
+  it("suggests a model only once enough work has been reviewed", () => {
+    expect(modelAdvice({ approved: 4, sentBack: 0 })).toBeNull();
+    expect(modelAdvice({ approved: 9, sentBack: 1 })).toBe("cheaper");
+    expect(modelAdvice({ approved: 7, sentBack: 3 })).toBeNull();
+    expect(modelAdvice({ approved: 3, sentBack: 2 })).toBe("stronger");
   });
 });
 

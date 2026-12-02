@@ -70,14 +70,17 @@ import {
   employeeRows,
   formatSpan,
   hasAttentionItems,
+  modelAdvice,
   priorityTasks,
   recentThreads,
+  sentBackRate,
   successRate,
   totalTokens,
   worktreeGroups,
   type ActivityMetric,
   type AttentionItems,
   type EmployeeActivity,
+  type ReviewCounts,
 } from "./dashboard.logic";
 
 // Neighbours alternate warm and cool so they stay apart under colour blindness. The ninth
@@ -367,6 +370,7 @@ export function DashboardView(props: {
               <NumberHead>Done</NumberHead>
               <NumberHead>Runs</NumberHead>
               <NumberHead>Success</NumberHead>
+              <NumberHead>Sent back</NumberHead>
               <NumberHead>Avg run</NumberHead>
               <NumberHead>Tokens</NumberHead>
               <NumberHead>Last run</NumberHead>
@@ -405,6 +409,7 @@ export function DashboardView(props: {
                 <NumberCell>{formatCount(row.doneCards)}</NumberCell>
                 <NumberCell>{loading(formatCount(row.stats.runs))}</NumberCell>
                 <NumberCell>{loading(percentOrDash(successRate(row.stats)))}</NumberCell>
+                <NumberCell>{loading(<SentBack reviews={row.reviews} />)}</NumberCell>
                 <NumberCell>{loading(spanOrDash(averageRunMs(row.stats)))}</NumberCell>
                 <NumberCell>{loading(formatTokens(totalTokens(row.stats.tokens)))}</NumberCell>
                 <NumberCell>
@@ -420,6 +425,36 @@ export function DashboardView(props: {
         </Table>
       </Panel>
     </div>
+  );
+}
+
+const ADVICE = {
+  cheaper: "Rarely sent back on this model, so a cheaper one may do the job.",
+  stronger: "Often sent back on this model. Try a stronger one or clearer instructions.",
+} as const;
+
+/** How often reviewers sent this employee's work back in the last 30 days, on their model. */
+function SentBack(props: { readonly reviews: ReviewCounts }) {
+  const { approved, sentBack } = props.reviews;
+  const reviewed = approved + sentBack;
+  const advice = modelAdvice(props.reviews);
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="inline-flex flex-col items-end leading-tight" />}>
+        <span>{percentOrDash(sentBackRate(props.reviews))}</span>
+        {advice !== null ? (
+          <span className="text-2xs text-(--remix-text-muted)">
+            {advice === "cheaper" ? "Try cheaper" : "Try stronger"}
+          </span>
+        ) : null}
+      </TooltipTrigger>
+      <TooltipPopup>
+        {reviewed === 0
+          ? "Nothing reviewed on this model in the last 30 days."
+          : `${sentBack} of ${reviewed} reviewed tasks sent back in the last 30 days.`}
+        {advice !== null ? ` ${ADVICE[advice]}` : ""}
+      </TooltipPopup>
+    </Tooltip>
   );
 }
 

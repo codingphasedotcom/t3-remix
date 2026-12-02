@@ -35,6 +35,7 @@ import {
   PlayIcon,
   Trash2Icon,
   UserRoundIcon,
+  WebhookIcon,
   XIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -63,7 +64,14 @@ import type { RunBoardCommand } from "./BoardPage";
 import { AgentFace, AgentName } from "./AgentAvatar";
 import { CommentFiles, DraftFileChips, useCommentDraftFiles } from "./CommentFiles";
 import { WaitsOnField } from "./WaitsOnField";
-import { BOARD_COLUMNS, agentById, boardStatusLabel, canArchiveTask } from "./board.logic";
+import {
+  BOARD_COLUMNS,
+  agentById,
+  boardStatusLabel,
+  canArchiveTask,
+  hasWebhookData,
+  readableWebhookText,
+} from "./board.logic";
 import {
   REMIX_CARD,
   REMIX_INSET,
@@ -445,7 +453,7 @@ function BoardCardDetail(props: {
               ) : task.description.trim().length > 0 ? (
                 <div className={REMIX_CARD} data-office-markdown>
                   <ChatMarkdown
-                    text={task.description}
+                    text={readableWebhookText(task.description)}
                     cwd={task.worktreePath ?? undefined}
                     environmentId={props.environmentId}
                   />
@@ -620,7 +628,7 @@ function activityEntries(comments: ReadonlyArray<BoardComment>): ReadonlyArray<A
     updates = [];
   };
   for (const comment of comments) {
-    if (comment.authorKind === "system") {
+    if (isBoardUpdate(comment)) {
       updates.push(comment);
       continue;
     }
@@ -630,6 +638,10 @@ function activityEntries(comments: ReadonlyArray<BoardComment>): ReadonlyArray<A
   flush();
   return entries;
 }
+
+/** A one-line board event. A webhook call's request data reads as a full comment instead. */
+const isBoardUpdate = (comment: BoardComment) =>
+  comment.authorKind === "system" && !hasWebhookData(comment.body);
 
 /** The conversation, newest at the bottom beside a comment box that stays in view. */
 function ActivityPanel(props: {
@@ -1079,7 +1091,7 @@ function CommentRow(props: {
   const { comment } = props;
   const agent = agentById(props.snapshot.agents, comment.authorAgentId);
   const time = formatRelativeTimeLabel(comment.createdAt);
-  if (comment.authorKind === "system") {
+  if (isBoardUpdate(comment)) {
     // System events carry no author but start with who acted, such as "Grace started working."
     const actor =
       agent ??
@@ -1094,16 +1106,21 @@ function CommentRow(props: {
       </span>
     );
   }
-  const authorName = comment.authorKind === "user" ? "You" : (agent?.name ?? "Agent");
+  const authorName =
+    comment.authorKind === "user"
+      ? "You"
+      : comment.authorKind === "system"
+        ? "Webhook"
+        : (agent?.name ?? "Agent");
   return (
     <div className={cn(REMIX_CARD, "gap-2.5")} data-office-markdown>
       <div className="flex min-w-0 items-center gap-2 text-xs">
-        {comment.authorKind === "user" ? (
+        {comment.authorKind !== "agent" ? (
           <span
             aria-hidden
             className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-3.5"
           >
-            <UserRoundIcon />
+            {comment.authorKind === "user" ? <UserRoundIcon /> : <WebhookIcon />}
           </span>
         ) : (
           <AgentFace agent={agent ?? undefined} name={authorName} />
@@ -1117,7 +1134,7 @@ function CommentRow(props: {
       {/* People type plain lines; agents write markdown with blank lines between paragraphs. */}
       {comment.body.length > 0 ? (
         <ChatMarkdown
-          text={comment.body}
+          text={readableWebhookText(comment.body)}
           cwd={props.cwd}
           environmentId={props.environmentId}
           lineBreaks={comment.authorKind === "user"}

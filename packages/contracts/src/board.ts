@@ -13,6 +13,11 @@ import {
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
+import {
+  MAX_WEBHOOK_FILTERS,
+  ScheduledTaskWebhookFilter,
+  ScheduledTaskWebhookSignature,
+} from "./scheduledTask.ts";
 
 export const BoardCompanyId = TrimmedNonEmptyString.pipe(Schema.brand("BoardCompanyId"));
 export type BoardCompanyId = typeof BoardCompanyId.Type;
@@ -336,7 +341,15 @@ export const BoardRoutineSchedule = Schema.Union([
     type: Schema.Literal("weekdays"),
     weekdays: Schema.Array(BoardWeekday).check(Schema.isMinLength(1)),
   }),
-  Schema.Struct({ type: Schema.Literal("webhook") }),
+  Schema.Struct({
+    type: Schema.Literal("webhook"),
+    signature: Schema.optional(Schema.NullOr(ScheduledTaskWebhookSignature)).annotate({
+      description: "Reject requests whose HMAC-SHA256 signature doesn't match the signing secret.",
+    }),
+    filters: Schema.optional(
+      Schema.Array(ScheduledTaskWebhookFilter).check(Schema.isMaxLength(MAX_WEBHOOK_FILTERS)),
+    ).annotate({ description: "Every filter must match, or the request adds nothing." }),
+  }),
 ]);
 export type BoardRoutineSchedule = typeof BoardRoutineSchedule.Type;
 
@@ -344,6 +357,7 @@ export type BoardRoutineSchedule = typeof BoardRoutineSchedule.Type;
 export const BoardRoutineWebhook = Schema.Struct({
   path: TrimmedNonEmptyString,
   url: Schema.NullOr(TrimmedNonEmptyString),
+  hasSecret: Schema.Boolean,
 });
 export type BoardRoutineWebhook = typeof BoardRoutineWebhook.Type;
 
@@ -365,10 +379,36 @@ export const BoardRoutine = Schema.Struct({
   enabled: Schema.Boolean,
   /** The latest task it created; a new one waits until that one is done. A webhook call adds a comment to it instead. */
   lastTaskId: Schema.NullOr(BoardTaskId),
+  /** The agent that added it; null when a person did. */
+  createdByAgentId: Schema.NullOr(BoardAgentId),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
 export type BoardRoutine = typeof BoardRoutine.Type;
+
+export const BoardRoutineCallOutcome = Schema.Literals([
+  "created",
+  "commented",
+  "filtered",
+  "rejected_signature",
+  "disabled",
+  "rate_limited",
+  "too_long",
+]);
+export type BoardRoutineCallOutcome = typeof BoardRoutineCallOutcome.Type;
+
+/** One request to a webhook routine, kept so a person can see why it did or didn't add work. */
+export const BoardRoutineCall = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  routineId: BoardRoutineId,
+  receivedAt: IsoDateTime,
+  outcome: BoardRoutineCallOutcome,
+  detail: Schema.NullOr(Schema.String),
+  /** The start of the request body, to help write filters and placeholders. */
+  bodyPreview: Schema.String,
+  taskId: Schema.NullOr(BoardTaskId),
+});
+export type BoardRoutineCall = typeof BoardRoutineCall.Type;
 
 /** This month's spending, sent only to companies that set a limit somewhere. */
 export const BoardUsage = Schema.Struct({
@@ -435,7 +475,16 @@ export type BoardDashboardDay = typeof BoardDashboardDay.Type;
 export const BoardDashboard = Schema.Struct({
   companyId: BoardCompanyId,
   totals: BoardRunStats,
-  agents: Schema.Array(Schema.Struct({ agentId: BoardAgentId, stats: BoardRunStats })),
+  agents: Schema.Array(
+    Schema.Struct({
+      agentId: BoardAgentId,
+      stats: BoardRunStats,
+      reviews: Schema.Struct({ approved: NonNegativeInt, sentBack: NonNegativeInt }).annotate({
+        description:
+          "How reviewers decided this employee's work in the last 30 days, on the model they use now.",
+      }),
+    }),
+  ),
   models: Schema.Array(
     Schema.Struct({
       modelSelection: ModelSelection,
@@ -891,6 +940,9 @@ export const BoardRoutineUpsertInput = Schema.Struct({
   newWebhookUrl: Schema.optional(Schema.Boolean).annotate({
     description: "Give a webhook routine a new URL; the old one stops working.",
   }),
+  webhookSecret: Schema.optional(TrimmedNonEmptyString).annotate({
+    description: "The signing secret for a webhook signature. Omit to keep the saved one.",
+  }),
 });
 export type BoardRoutineUpsertInput = typeof BoardRoutineUpsertInput.Type;
 
@@ -1003,6 +1055,9 @@ export const BoardCommand = Schema.Union([
   Schema.Struct({ type: Schema.Literal("routine.upsert"), routine: BoardRoutineUpsertInput }),
   Schema.Struct({ type: Schema.Literal("routine.delete"), id: BoardRoutineId }),
   Schema.Struct({ type: Schema.Literal("routine.run"), id: BoardRoutineId }),
+  Schema.Struct({ type: Schema.Literal("routine.calls"), id: BoardRoutineId }).annotate({
+    description: "Changes nothing; returns the routine's recent webhook calls, newest first.",
+  }),
 ]);
 export type BoardCommand = typeof BoardCommand.Type;
 
@@ -1018,6 +1073,7 @@ export const BoardCommandResult = Schema.Struct({
   comment: Schema.optional(BoardComment),
   settings: Schema.optional(BoardSettings),
   routine: Schema.optional(BoardRoutine),
+  routineCalls: Schema.optional(Schema.Array(BoardRoutineCall)),
   link: Schema.optional(BoardWorkLink),
 });
 export type BoardCommandResult = typeof BoardCommandResult.Type;

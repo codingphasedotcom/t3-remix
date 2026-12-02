@@ -2,17 +2,31 @@ import {
   OrchestratorMcpFailure,
   type BoardCompanyId,
   type BoardError,
+  type BoardRoutine,
   type BoardTaskId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import * as BoardService from "../../../board/BoardService.ts";
 import { assignableBy, departmentName } from "../../../board/boardOrg.ts";
+import { nextTimeOfDay } from "../../../board/boardRoutineHook.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller } from "../../threadAccess.ts";
 import { BoardToolkit } from "./tools.ts";
 
 const MAX_INSTALLED_SKILL_DESCRIPTION = 160;
+
+/** What agents see of a routine: never a webhook's URL or how it is checked. */
+const routineSummary = (routine: BoardRoutine) => ({
+  id: routine.id,
+  title: routine.title,
+  description: routine.description,
+  assigneeAgentId: routine.assigneeAgentId,
+  schedule: routine.schedule.type === "webhook" ? { type: "webhook" as const } : routine.schedule,
+  nextRunAt: routine.nextRunAt,
+  enabled: routine.enabled,
+});
 
 const boardFailure = (error: BoardError) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
@@ -339,6 +353,57 @@ const make = Effect.gen(function* () {
           .searchCards(companyId, input.query)
           .pipe(Effect.mapError(boardFailure));
         return { matches };
+      }),
+    ),
+
+    board_list_routines: McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const { companyId } = yield* callerContext(input.companyId);
+        const snapshot = yield* companyBoard(companyId);
+        return {
+          routines: snapshot.routines.map(routineSummary),
+          timeZone: DateTime.zoneToString(DateTime.zoneMakeLocal()),
+        };
+      }),
+    ),
+
+    board_save_routine: McpToolAccess.writes((input) =>
+      Effect.gen(function* () {
+        const { companyId, assignment } = yield* callerContext(input.companyId);
+        const snapshot = yield* companyBoard(companyId);
+        const existing =
+          input.routineId === undefined
+            ? null
+            : (snapshot.routines.find((routine) => routine.id === input.routineId) ?? null);
+        if (input.routineId !== undefined && existing === null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Routine ${input.routineId} was not found.`,
+          });
+        }
+        const timeOfDay = input.timeOfDay ?? (existing === null ? "09:00" : undefined);
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const routine = yield* board
+          .saveRoutine(
+            {
+              ...(existing === null ? {} : { id: existing.id }),
+              companyId,
+              title: input.title,
+              description: input.description ?? existing?.description ?? "",
+              assigneeAgentId:
+                input.assigneeAgentId !== undefined
+                  ? input.assigneeAgentId
+                  : existing !== null
+                    ? existing.assigneeAgentId
+                    : (assignment?.agentId ?? null),
+              schedule: input.schedule,
+              ...(timeOfDay === undefined ? {} : { nextRunAt: nextTimeOfDay(timeOfDay, now) }),
+              enabled: input.enabled ?? existing?.enabled ?? true,
+            },
+            yield* actor(),
+          )
+          .pipe(Effect.mapError(boardFailure));
+        return { routine: routineSummary(routine) };
       }),
     ),
   } satisfies McpToolAccess.Handlers<typeof BoardToolkit.tools>;

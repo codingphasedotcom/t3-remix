@@ -22,6 +22,7 @@ import {
   BoardTask,
   BoardTaskId,
   BoardRoutine,
+  BoardRoutineCall,
   BoardRoutineId,
   BoardWorkLink,
   BoardWorkLinkId,
@@ -96,6 +97,8 @@ export interface NewTask {
   readonly reviewerAgentId: BoardAgentId | null;
   readonly parentTaskId: BoardTaskId | null;
   readonly createdByAgentId: BoardAgentId | null;
+  /** Saved with the task, so a dispatch pass never sees it in To do without them. */
+  readonly waitsOnTaskIds?: ReadonlyArray<BoardTaskId>;
 }
 
 export interface TaskChanges {
@@ -243,7 +246,21 @@ export class BoardStore extends Context.Service<
       id: BoardRoutineId,
       token: string | null,
     ) => StoreEffect<void>;
-    readonly routineWebhookToken: (id: BoardRoutineId) => StoreEffect<string | null>;
+    readonly setRoutineWebhookSecret: (
+      id: BoardRoutineId,
+      secret: string | null,
+    ) => StoreEffect<void>;
+    readonly routineWebhookCredentials: (
+      id: BoardRoutineId,
+    ) => StoreEffect<{ readonly token: string | null; readonly secret: string | null }>;
+    /** Records a webhook call and keeps only the routine's latest ones. */
+    readonly insertRoutineCall: (call: BoardRoutineCall) => StoreEffect<void>;
+    readonly listRoutineCalls: (id: BoardRoutineId) => StoreEffect<ReadonlyArray<BoardRoutineCall>>;
+    /** Review decisions on each employee's work since `since`, with the model they worked on. */
+    readonly listReviewOutcomes: (
+      companyId: BoardCompanyId,
+      since: string,
+    ) => StoreEffect<ReadonlyArray<ReviewOutcome>>;
     /** Enabled scheduled routines, in every company, whose next run is at or before `at`. */
     readonly listDueRoutines: (at: string) => StoreEffect<ReadonlyArray<BoardRoutine>>;
     readonly listWorkLinks: (taskId: BoardTaskId) => StoreEffect<ReadonlyArray<BoardWorkLink>>;
@@ -503,6 +520,28 @@ const decodeComment = Schema.decodeUnknownEffect(BoardComment);
 const decodeWorkLink = Schema.decodeUnknownEffect(BoardWorkLink);
 const decodeRoutine = Schema.decodeUnknownEffect(BoardRoutine);
 
+/** A reviewer's decision on an employee's work: Review to Done, or back to To do or In progress. */
+export interface ReviewOutcome {
+  readonly agentId: BoardAgentId;
+  /** `instanceId:model` the employee had when the work was decided. */
+  readonly modelKey: string;
+  readonly sentBack: boolean;
+}
+
+const ROUTINE_CALLS_KEPT = 20;
+
+interface RoutineCallRow {
+  readonly call_id: string;
+  readonly routine_id: string;
+  readonly received_at: string;
+  readonly outcome: string;
+  readonly detail: string | null;
+  readonly body_preview: string;
+  readonly task_id: string | null;
+}
+
+const decodeRoutineCall = Schema.decodeUnknownEffect(BoardRoutineCall);
+
 interface RoutineRow {
   readonly routine_id: string;
   readonly company_id: string;
@@ -514,6 +553,10 @@ interface RoutineRow {
   readonly schedule_type: string;
   readonly weekdays: string | null;
   readonly webhook_token: string | null;
+  readonly webhook_secret: string | null;
+  readonly webhook_signature_json: string | null;
+  readonly webhook_filters_json: string | null;
+  readonly created_by_agent_id: string | null;
   readonly next_run_at: string;
   readonly enabled: number;
   readonly last_task_id: string | null;
@@ -531,7 +574,15 @@ const toRoutine = (row: RoutineRow) =>
     assignedToUser: row.assigned_to_user === 1,
     schedule:
       row.schedule_type === "webhook"
-        ? { type: "webhook" }
+        ? {
+            type: "webhook",
+            ...(row.webhook_signature_json === null
+              ? {}
+              : { signature: JSON.parse(row.webhook_signature_json) as unknown }),
+            ...(row.webhook_filters_json === null
+              ? {}
+              : { filters: JSON.parse(row.webhook_filters_json) as unknown }),
+          }
         : row.schedule_type === "weekdays"
           ? { type: "weekdays", weekdays: (row.weekdays ?? "").split(",").map(Number) }
           : { type: "every", days: row.every_days },
@@ -540,9 +591,14 @@ const toRoutine = (row: RoutineRow) =>
     webhook:
       row.webhook_token === null
         ? null
-        : { path: routineHookPath(row.routine_id, row.webhook_token), url: null },
+        : {
+            path: routineHookPath(row.routine_id, row.webhook_token),
+            url: null,
+            hasSecret: row.webhook_secret !== null,
+          },
     enabled: row.enabled === 1,
     lastTaskId: row.last_task_id,
+    createdByAgentId: row.created_by_agent_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   });
@@ -870,6 +926,41 @@ const make = Effect.gen(function* () {
     yield* sql`ALTER TABLE board_routines ADD COLUMN weekdays TEXT`;
     yield* sql`ALTER TABLE board_routines ADD COLUMN webhook_token TEXT`;
   }
+  if (!routineColumns.has("webhook_secret")) {
+    yield* sql`ALTER TABLE board_routines ADD COLUMN webhook_secret TEXT`;
+    yield* sql`ALTER TABLE board_routines ADD COLUMN webhook_signature_json TEXT`;
+    yield* sql`ALTER TABLE board_routines ADD COLUMN webhook_filters_json TEXT`;
+    yield* sql`ALTER TABLE board_routines ADD COLUMN created_by_agent_id TEXT`;
+  }
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS board_routine_calls (
+      call_id TEXT PRIMARY KEY,
+      routine_id TEXT NOT NULL,
+      received_at TEXT NOT NULL,
+      outcome TEXT NOT NULL,
+      detail TEXT,
+      body_preview TEXT NOT NULL,
+      task_id TEXT
+    )
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS idx_board_routine_calls_routine
+    ON board_routine_calls(routine_id, received_at)
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS board_review_outcomes (
+      task_id TEXT NOT NULL,
+      company_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      model_key TEXT NOT NULL,
+      sent_back INTEGER NOT NULL,
+      decided_at TEXT NOT NULL
+    )
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS idx_board_review_outcomes_company
+    ON board_review_outcomes(company_id, decided_at)
+  `;
   yield* sql`
     CREATE TABLE IF NOT EXISTS board_company_settings (
       company_id TEXT PRIMARY KEY,
@@ -1174,7 +1265,10 @@ const make = Effect.gen(function* () {
             sql`DELETE FROM board_tasks WHERE company_id = ${id}`,
             sql`DELETE FROM board_hires WHERE company_id = ${id}`,
             sql`DELETE FROM board_skill_requests WHERE company_id = ${id}`,
+            sql`DELETE FROM board_routine_calls WHERE routine_id IN
+              (SELECT routine_id FROM board_routines WHERE company_id = ${id})`,
             sql`DELETE FROM board_routines WHERE company_id = ${id}`,
+            sql`DELETE FROM board_review_outcomes WHERE company_id = ${id}`,
             sql`DELETE FROM board_agents WHERE company_id = ${id}`,
             sql`DELETE FROM board_skills WHERE company_id = ${id}`,
             sql`DELETE FROM board_company_settings WHERE company_id = ${id}`,
@@ -1469,19 +1563,29 @@ const make = Effect.gen(function* () {
       const id = BoardTaskId.make(yield* newId("board-task"));
       const at = yield* now;
       const position = yield* nextPosition(task.companyId, task.status);
-      yield* sql`
-        INSERT INTO board_tasks (
-          task_id, company_id, project_id, title, description, status, position,
-          assignee_agent_id, assigned_to_user, reviewer_agent_id, parent_task_id, thread_id,
-          worktree_path, created_by_agent_id, status_changed_at, created_at, updated_at
-        )
-        VALUES (
-          ${id}, ${task.companyId}, ${task.projectId}, ${task.title}, ${task.description},
-          ${task.status}, ${position}, ${task.assigneeAgentId}, ${task.assignedToUser ? 1 : 0},
-          ${task.reviewerAgentId}, ${task.parentTaskId}, NULL, NULL, ${task.createdByAgentId},
-          ${at}, ${at}, ${at}
-        )
-      `;
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`
+            INSERT INTO board_tasks (
+              task_id, company_id, project_id, title, description, status, position,
+              assignee_agent_id, assigned_to_user, reviewer_agent_id, parent_task_id, thread_id,
+              worktree_path, created_by_agent_id, status_changed_at, created_at, updated_at
+            )
+            VALUES (
+              ${id}, ${task.companyId}, ${task.projectId}, ${task.title}, ${task.description},
+              ${task.status}, ${position}, ${task.assigneeAgentId},
+              ${task.assignedToUser ? 1 : 0}, ${task.reviewerAgentId}, ${task.parentTaskId},
+              NULL, NULL, ${task.createdByAgentId}, ${at}, ${at}, ${at}
+            )
+          `;
+          for (const waitsOn of new Set(task.waitsOnTaskIds ?? [])) {
+            yield* sql`
+              INSERT INTO board_task_dependencies (task_id, waits_on_task_id)
+              VALUES (${id}, ${waitsOn})
+            `;
+          }
+        }),
+      );
       return id;
     },
     failWith("Could not create the task."),
@@ -1512,6 +1616,24 @@ const make = Effect.gen(function* () {
           updated_at = ${at}
         WHERE task_id = ${id}
       `;
+      // Leaving Review for Done approves the work; going back to be worked on sends it back.
+      const decided =
+        statusChanged &&
+        before.status === "review" &&
+        before.assigneeAgentId !== null &&
+        (status === "done" || status === "todo" || status === "in_progress");
+      if (decided) {
+        yield* sql`
+          INSERT INTO board_review_outcomes (
+            task_id, company_id, agent_id, model_key, sent_back, decided_at
+          )
+          SELECT ${id}, ${before.companyId}, agent_id,
+            json_extract(model_selection_json, '$.instanceId') || ':' ||
+              json_extract(model_selection_json, '$.model'),
+            ${status === "done" ? 0 : 1}, ${at}
+          FROM board_agents WHERE agent_id = ${before.assigneeAgentId}
+        `;
+      }
       return statusChanged;
     },
     failWith("Could not update the task."),
@@ -1681,16 +1803,19 @@ const make = Effect.gen(function* () {
     return sql`
       INSERT INTO board_routines (
         routine_id, company_id, title, description, assignee_agent_id, assigned_to_user,
-        every_days, schedule_type, weekdays, next_run_at, enabled, last_task_id, created_at,
-        updated_at
+        every_days, schedule_type, weekdays, webhook_signature_json, webhook_filters_json,
+        next_run_at, enabled, last_task_id, created_by_agent_id, created_at, updated_at
       )
       VALUES (
         ${routine.id}, ${routine.companyId}, ${routine.title}, ${routine.description},
         ${routine.assigneeAgentId}, ${routine.assignedToUser ? 1 : 0},
         ${schedule.type === "every" ? schedule.days : 7}, ${schedule.type},
         ${schedule.type === "weekdays" ? schedule.weekdays.join(",") : null},
+        ${schedule.type === "webhook" && schedule.signature ? JSON.stringify(schedule.signature) : null},
+        ${schedule.type === "webhook" && schedule.filters !== undefined && schedule.filters.length > 0 ? JSON.stringify(schedule.filters) : null},
         ${routine.nextRunAt ?? routine.updatedAt},
-        ${routine.enabled ? 1 : 0}, ${routine.lastTaskId}, ${routine.createdAt}, ${routine.updatedAt}
+        ${routine.enabled ? 1 : 0}, ${routine.lastTaskId}, ${routine.createdByAgentId},
+        ${routine.createdAt}, ${routine.updatedAt}
       )
       ON CONFLICT (routine_id) DO UPDATE SET
         title = excluded.title,
@@ -1700,6 +1825,8 @@ const make = Effect.gen(function* () {
         every_days = excluded.every_days,
         schedule_type = excluded.schedule_type,
         weekdays = excluded.weekdays,
+        webhook_signature_json = excluded.webhook_signature_json,
+        webhook_filters_json = excluded.webhook_filters_json,
         next_run_at = excluded.next_run_at,
         enabled = excluded.enabled,
         last_task_id = excluded.last_task_id,
@@ -1713,20 +1840,84 @@ const make = Effect.gen(function* () {
       failWith("Could not save the routine."),
     );
 
-  const routineWebhookToken: BoardStore["Service"]["routineWebhookToken"] = Effect.fn(
-    "BoardStore.routineWebhookToken",
+  const setRoutineWebhookSecret: BoardStore["Service"]["setRoutineWebhookSecret"] = (id, secret) =>
+    sql`UPDATE board_routines SET webhook_secret = ${secret} WHERE routine_id = ${id}`.pipe(
+      Effect.asVoid,
+      failWith("Could not save the routine."),
+    );
+
+  const routineWebhookCredentials: BoardStore["Service"]["routineWebhookCredentials"] = Effect.fn(
+    "BoardStore.routineWebhookCredentials",
   )(function* (id) {
-    const rows = yield* sql<{ readonly webhook_token: string | null }>`
-      SELECT webhook_token FROM board_routines WHERE routine_id = ${id}
-    `;
-    return rows[0]?.webhook_token ?? null;
+    const rows = yield* sql<{
+      readonly webhook_token: string | null;
+      readonly webhook_secret: string | null;
+    }>`SELECT webhook_token, webhook_secret FROM board_routines WHERE routine_id = ${id}`;
+    return { token: rows[0]?.webhook_token ?? null, secret: rows[0]?.webhook_secret ?? null };
   }, failWith("Could not read the routine."));
 
-  const deleteRoutine: BoardStore["Service"]["deleteRoutine"] = (id) =>
-    sql`DELETE FROM board_routines WHERE routine_id = ${id}`.pipe(
-      Effect.asVoid,
-      failWith("Could not delete the routine."),
+  const insertRoutineCall: BoardStore["Service"]["insertRoutineCall"] = Effect.fn(
+    "BoardStore.insertRoutineCall",
+  )(function* (call) {
+    yield* sql`
+      INSERT INTO board_routine_calls (
+        call_id, routine_id, received_at, outcome, detail, body_preview, task_id
+      ) VALUES (
+        ${call.id}, ${call.routineId}, ${call.receivedAt}, ${call.outcome}, ${call.detail},
+        ${call.bodyPreview}, ${call.taskId}
+      )
+    `;
+    yield* sql`
+      DELETE FROM board_routine_calls WHERE routine_id = ${call.routineId} AND call_id NOT IN (
+        SELECT call_id FROM board_routine_calls WHERE routine_id = ${call.routineId}
+        ORDER BY received_at DESC, rowid DESC LIMIT ${ROUTINE_CALLS_KEPT}
+      )
+    `;
+  }, failWith("Could not record the webhook call."));
+
+  const listRoutineCalls: BoardStore["Service"]["listRoutineCalls"] = Effect.fn(
+    "BoardStore.listRoutineCalls",
+  )(function* (id) {
+    const rows = yield* sql<RoutineCallRow>`
+      SELECT * FROM board_routine_calls WHERE routine_id = ${id}
+      ORDER BY received_at DESC, rowid DESC
+    `;
+    return yield* Effect.forEach(rows, (row) =>
+      decodeRoutineCall({
+        id: row.call_id,
+        routineId: row.routine_id,
+        receivedAt: row.received_at,
+        outcome: row.outcome,
+        detail: row.detail,
+        bodyPreview: row.body_preview,
+        taskId: row.task_id,
+      }),
     );
+  }, failWith("Could not read the webhook calls."));
+
+  const listReviewOutcomes: BoardStore["Service"]["listReviewOutcomes"] = Effect.fn(
+    "BoardStore.listReviewOutcomes",
+  )(function* (companyId, since) {
+    const rows = yield* sql<{
+      readonly agent_id: string;
+      readonly model_key: string;
+      readonly sent_back: number;
+    }>`
+      SELECT agent_id, model_key, sent_back FROM board_review_outcomes
+      WHERE company_id = ${companyId} AND decided_at >= ${since}
+    `;
+    return rows.map((row) => ({
+      agentId: BoardAgentId.make(row.agent_id),
+      modelKey: row.model_key,
+      sentBack: row.sent_back === 1,
+    }));
+  }, failWith("Could not read the reviews."));
+
+  const deleteRoutine: BoardStore["Service"]["deleteRoutine"] = (id) =>
+    Effect.all([
+      sql`DELETE FROM board_routine_calls WHERE routine_id = ${id}`,
+      sql`DELETE FROM board_routines WHERE routine_id = ${id}`,
+    ]).pipe(sql.withTransaction, Effect.asVoid, failWith("Could not delete the routine."));
 
   const listDueRoutines: BoardStore["Service"]["listDueRoutines"] = Effect.fn(
     "BoardStore.listDueRoutines",
@@ -2264,7 +2455,11 @@ const make = Effect.gen(function* () {
     upsertRoutine,
     deleteRoutine,
     setRoutineWebhookToken,
-    routineWebhookToken,
+    setRoutineWebhookSecret,
+    routineWebhookCredentials,
+    insertRoutineCall,
+    listRoutineCalls,
+    listReviewOutcomes,
     listDueRoutines,
     listWorkLinks,
     listCompanyWorkLinks,
