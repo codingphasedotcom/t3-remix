@@ -1398,6 +1398,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("commands scripts setup run dev server checkout worktree t3.json import")],
   },
   {
+    id: "project-memory",
+    title: msg("Project memory"),
+    to: "/settings/projects",
+    searchTerms: [msg("agent memory lessons conventions remember archive notes context")],
+  },
+  {
     id: "project-repositories",
     title: msg("Repositories"),
     to: "/settings/projects",

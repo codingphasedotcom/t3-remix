@@ -612,6 +612,8 @@ export interface ProviderAdapterV2TurnInput {
     /** ISO time the note was last set, so a resent note reads as earlier state, not news. */
     readonly updatedAt?: string;
   }>;
+  /** Lessons saved for the thread's project; adapters send it with their runtime instructions. */
+  readonly projectMemory?: string;
 }
 
 export type ProviderAdapterV2ResumeTurnInput = Omit<

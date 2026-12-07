@@ -5896,5 +5896,7 @@
   "6b1be22f66f9c27c": "{count, plural, one {Commented on the board {count} time} other {Commented on the board {count} times}}",
   "ec2b30322c2d4205": "{count, plural, one {Tried to comment on the board {count} time} other {Tried to comment on the board {count} times}}",
   "c7913787fedd854a": "{count, plural, one {Saved {count} memory} other {Saved {count} memories}}",
-  "a7d0ce67183b196c": "{count, plural, one {Tried to save {count} memory} other {Tried to save {count} memories}}"
+  "a7d0ce67183b196c": "{count, plural, one {Tried to save {count} memory} other {Tried to save {count} memories}}",
+  "b6fe1480ec77ee65": "{count, plural, one {Przeszukano pamięć projektu {count} raz} few {Przeszukano pamięć projektu {count} razy} many {Przeszukano pamięć projektu {count} razy} other {Przeszukano pamięć projektu {count} razy}}",
+  "c788a85563a3d03e": "{count, plural, one {Próbowano przeszukać pamięć projektu {count} raz} few {Próbowano przeszukać pamięć projektu {count} razy} many {Próbowano przeszukać pamięć projektu {count} razy} other {Próbowano przeszukać pamięć projektu {count} razy}}"
 }

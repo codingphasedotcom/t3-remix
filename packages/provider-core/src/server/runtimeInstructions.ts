@@ -26,6 +26,8 @@ export function buildRuntimeInstructions(runtime: {
   readonly pullRequestLinking?: boolean;
   /** Adds the folder list of a multi-folder thread. */
   readonly runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace"> | undefined;
+  /** Adds the lessons saved for the thread's project. */
+  readonly projectMemory?: string | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -44,7 +46,58 @@ export function buildRuntimeInstructions(runtime: {
     runtime.pullRequestLinking === false
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
-  return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
+  const memory = buildProjectMemoryInstructions(runtime.projectMemory);
+  return [
+    linked + feedback,
+    ...(workspace === "" ? [] : [workspace]),
+    ...(memory === "" ? [] : [memory]),
+  ].join("\n\n");
+}
+
+const PROJECT_MEMORY_HEAD =
+  "Lessons the user and earlier threads saved for this project. Follow them unless the user says otherwise; search older notes with project_memory_search.";
+
+/** Memory is free text; keep it from closing its own block. */
+const memoryBody = (memory: string) =>
+  memory.trim().replaceAll(/<\/?project_memory/gi, "‹project_memory");
+
+/** Empty when the project has no memory, so most threads' text is unchanged. */
+function buildProjectMemoryInstructions(memory: string | undefined): string {
+  const body = memoryBody(memory ?? "");
+  if (body === "") return "";
+  return ["<project_memory>", PROJECT_MEMORY_HEAD, body, "</project_memory>"].join("\n");
+}
+
+/**
+ * The memory block split at line breaks into pieces under Codex's per-entry cap, in order.
+ * A single line longer than the cap is cut, as Codex would cut it anyway.
+ */
+export function buildProjectMemoryEntries(memory: string | undefined): ReadonlyArray<string> {
+  const body = memoryBody(memory ?? "");
+  if (body === "") return [];
+  const head = `<project_memory>\n${PROJECT_MEMORY_HEAD}`;
+  const tail = "</project_memory>";
+  const room = WORKSPACE_INSTRUCTIONS_MAX_BYTES - byteLength(head) - byteLength(tail) - 2;
+  const entries: Array<Array<string>> = [[]];
+  let used = 0;
+  for (const line of body.split("\n")) {
+    const size = byteLength(line) + 1;
+    const current = entries[entries.length - 1]!;
+    if (current.length > 0 && used + size > room) {
+      entries.push([line]);
+      used = size;
+    } else {
+      current.push(line);
+      used += size;
+    }
+  }
+  return entries.map((lines, index) =>
+    [
+      ...(index === 0 ? [head] : []),
+      ...lines,
+      ...(index === entries.length - 1 ? [tail] : []),
+    ].join("\n"),
+  );
 }
 
 function toSingleLine(value: string): string {

@@ -482,6 +482,14 @@ import {
   BoardTaskDetail,
   BoardTaskDetailInput,
 } from "./board.ts";
+import {
+  ProjectMemoryCommand,
+  ProjectMemoryError,
+  ProjectMemorySearchInput,
+  ProjectMemorySearchResult,
+  ProjectMemorySnapshot,
+  ProjectMemorySubscribeInput,
+} from "./projectMemory.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -696,6 +704,10 @@ export const WS_METHODS = {
   boardSubscribe: "board.subscribe",
   boardTaskDetail: "board.taskDetail",
   boardCommand: "board.command",
+
+  projectMemorySubscribe: "projectMemory.subscribe",
+  projectMemorySearch: "projectMemory.search",
+  projectMemoryCommand: "projectMemory.command",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2568,6 +2580,27 @@ const WsBoardCommandRpc = Rpc.make(WS_METHODS.boardCommand, {
   error: BoardRpcError,
 });
 
+const ProjectMemoryRpcError = Schema.Union([ProjectMemoryError, EnvironmentAuthorizationError]);
+
+const WsProjectMemorySubscribeRpc = Rpc.make(WS_METHODS.projectMemorySubscribe, {
+  payload: ProjectMemorySubscribeInput,
+  success: ProjectMemorySnapshot,
+  error: ProjectMemoryRpcError,
+  stream: true,
+});
+
+const WsProjectMemorySearchRpc = Rpc.make(WS_METHODS.projectMemorySearch, {
+  payload: ProjectMemorySearchInput,
+  success: ProjectMemorySearchResult,
+  error: ProjectMemoryRpcError,
+});
+
+const WsProjectMemoryCommandRpc = Rpc.make(WS_METHODS.projectMemoryCommand, {
+  payload: ProjectMemoryCommand,
+  success: ProjectMemorySnapshot,
+  error: ProjectMemoryRpcError,
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -2732,6 +2765,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsBoardSubscribeRpc,
   WsBoardTaskDetailRpc,
   WsBoardCommandRpc,
+  WsProjectMemorySubscribeRpc,
+  WsProjectMemorySearchRpc,
+  WsProjectMemoryCommandRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,

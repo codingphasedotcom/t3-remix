@@ -94,6 +94,7 @@ export type T3McpToolSummaryAction =
   | "board-update"
   | "board-comment"
   | "board-remember"
+  | "memory-search"
   | "send-to-user";
 
 export interface T3McpToolDefinition {
@@ -450,6 +451,18 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   board_remember: tool(["Remember", "Remembering", "Remembered", "a lesson"], "board-remember"),
   board_rewrite_memory: tool(["Condense", "Condensing", "Condensed", "memory"], "board-remember"),
   board_search_tasks: tool(["Search", "Searching", "Searched", "past tasks"], "board-read"),
+  project_memory_remember: tool(
+    ["Remember", "Remembering", "Remembered", "a project lesson"],
+    "board-remember",
+  ),
+  project_memory_rewrite: tool(
+    ["Condense", "Condensing", "Condensed", "project memory"],
+    "board-remember",
+  ),
+  project_memory_search: tool(
+    ["Search", "Searching", "Searched", "project memory"],
+    "memory-search",
+  ),
   board_list_tasks: tool(["List", "Listing", "Listed", "board tasks"], "board-read"),
   board_read_task: tool(["Read", "Reading", "Read", "a board task"], "board-read"),
   board_read_skill: tool(["Read", "Reading", "Read", "a skill"], "board-read"),

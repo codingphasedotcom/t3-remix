@@ -2211,6 +2211,8 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                 input: [
                   {
                     type: "text",
+                    // No project memory: this text joins every turn's history, and memory can
+                    // run to several kilobytes, so Muse threads go without it.
                     text: buildRuntimeInstructions({
                       agentFeedback: hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
                       harness: "Muse Code",

@@ -22,6 +22,7 @@ Ordinary coding tasks need no T3 tools.
 - Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.
 - In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
 - A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. Sudo: if \`sudo -n <cmd>\` needs a password, use \`delivery: "file"\` and run \`sudo -S -p '' <cmd> < "$file"\`; the password takes stdin, so give other input as a file argument. Asked only to schedule: \`schedule_task\` without running its prompt.
+- When the user corrects how you work in this project, or you learn a convention, command or gotcha every later thread here should know, save it with \`project_memory_remember\`. Not a task log; most tasks save nothing.
 - Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
 - T3 tools may load late. Try the name once before you call it absent.`,
   `### Visuals and preview
@@ -39,7 +40,7 @@ Users can run AI companies: each has a CEO, employees in an org chart, a skill l
 - \`board_request_hire\` asks the humans to add an agent; it exists only after they approve. \`board_request_skill\` asks them for a skill the same way.
 - \`board_link_work\` records the pull requests, branches, and previews a task produced, and their status; \`board_read_skill\` reads a skill's full instructions.
 - A user can mention an employee by job, as \`[Employee: @CTO; ref=…]\` with that employee's \`agentId\` and \`companyId\` in the context. To give them work, create a task assigned to them with \`board_create_task\`, passing that \`companyId\`.
-- \`board_remember\` saves a lasting lesson to your memory (or, for managers, the company's), and \`board_rewrite_memory\` condenses a full one; memory is included in every later task's prompt. \`board_search_cards\` finds how earlier tasks were done.
+- \`board_remember\` saves a lasting lesson to your memory (or, for managers, the company's), and \`board_rewrite_memory\` condenses a full one; memory is included in every later task's prompt. \`board_search_tasks\` finds how earlier tasks were done.
 
 When you were started for a task, finish by commenting and moving it: your own work to "review" (or "blocked" when stuck or waiting on subtasks); as a reviewer, to "done" to approve or "todo" with precise requested changes. Board tools default to the company of your task; outside one, pass \`companyId\`.`,
 ];

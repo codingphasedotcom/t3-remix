@@ -1186,6 +1186,23 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "memory-search": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Searched project memory {count} time} other {Searched project memory {count} times}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to search project memory {count} time} other {Tried to search project memory {count} times}}",
+              { count },
+            ),
+          );
+      break;
+    }
     case "project-list": {
       const count = selected.length;
       label = done

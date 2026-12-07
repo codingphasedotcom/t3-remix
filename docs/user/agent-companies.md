@@ -89,7 +89,7 @@ anything worth keeping; the CEO and managers also keep a company memory that eve
 Both are included in each agent's prompt, are capped in size, and are condensed by the agents
 when they fill up. Read or edit an employee's memory in their editor on **Org chart**, and the
 company memory under **Edit company** in the company menu. Agents can also
-search earlier tasks to see how similar work was done.
+search earlier tasks to see how similar work was done. Board tasks also start with the [project memory](./project-memory.md), like every thread in the project.
 
 ## Skills
 

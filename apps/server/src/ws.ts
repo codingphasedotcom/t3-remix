@@ -142,6 +142,7 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Board from "./board/BoardService.ts";
+import * as ProjectMemory from "./project/ProjectMemory.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1540,6 +1541,7 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const board = yield* Board.BoardService;
+      const projectMemory = yield* ProjectMemory.ProjectMemory;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2534,6 +2536,12 @@ export const layerWsRpc = (
         [WS_METHODS.boardSubscribe]: (input) => board.subscribe(input),
         [WS_METHODS.boardTaskDetail]: (input) => board.subscribeTaskDetail(input.taskId),
         [WS_METHODS.boardCommand]: (input) => board.runCommand(input, { kind: "user" }),
+        [WS_METHODS.projectMemorySubscribe]: (input) => projectMemory.subscribe(input.projectId),
+        [WS_METHODS.projectMemorySearch]: (input) =>
+          projectMemory
+            .search({ projectId: input.projectId, query: input.query, limit: input.limit ?? 50 })
+            .pipe(Effect.map((notes) => ({ notes }))),
+        [WS_METHODS.projectMemoryCommand]: (input) => projectMemory.runCommand(input),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
         [WS_METHODS.serverGetConfig]: (_input) =>
