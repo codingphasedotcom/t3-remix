@@ -62,12 +62,22 @@ function forget(file: DraftFile) {
   if (file.type === "image") URL.revokeObjectURL(file.previewUrl);
 }
 
+// Held in memory by draft key, so closing a card keeps its unsent files until it opens again.
+const draftFilesByKey = new Map<string, ReadonlyArray<DraftFile>>();
+
 /**
  * Files waiting to go out with a comment. Each uploads as soon as it is added, the way the chat
  * composer's do, so posting only waits for what is still on its way.
  */
-export function useCommentDraftFiles(environmentId: EnvironmentId) {
-  const [files, setFiles] = useState<ReadonlyArray<DraftFile>>([]);
+export function useCommentDraftFiles(environmentId: EnvironmentId, draftKey: string) {
+  const [files, setFilesState] = useState<ReadonlyArray<DraftFile>>(
+    () => draftFilesByKey.get(draftKey) ?? [],
+  );
+  const setFiles = (next: ReadonlyArray<DraftFile>) => {
+    if (next.length === 0) draftFilesByKey.delete(draftKey);
+    else draftFilesByKey.set(draftKey, next);
+    setFilesState(next);
+  };
 
   const add = (incoming: ReadonlyArray<File>) => {
     const room = MAX_BOARD_COMMENT_ATTACHMENTS - files.length;
@@ -87,7 +97,7 @@ export function useCommentDraftFiles(environmentId: EnvironmentId) {
       startAttachmentUpload({ environmentId, image: draft });
       added.push(draft);
     }
-    if (added.length > 0) setFiles((current) => [...current, ...added]);
+    if (added.length > 0) setFiles([...files, ...added]);
   };
 
   const remove = (id: string) => {
@@ -95,7 +105,7 @@ export function useCommentDraftFiles(environmentId: EnvironmentId) {
     if (file === undefined) return;
     releaseAttachmentUpload(id);
     forget(file);
-    setFiles((current) => current.filter((candidate) => candidate.id !== id));
+    setFiles(files.filter((candidate) => candidate.id !== id));
   };
 
   const retry = (id: string) => {

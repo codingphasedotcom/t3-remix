@@ -39,9 +39,11 @@ import {
   XIcon,
   type LucideIcon,
 } from "lucide-react";
+import * as Schema from "effect/Schema";
 import { useRef, useState, type RefObject } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { boardTaskDetailLive } from "../../state/board";
 import { useProject } from "../../state/entities";
@@ -784,6 +786,8 @@ function UpdatesRow(props: {
   );
 }
 
+const CommentDraft = Schema.NullOr(Schema.String);
+
 function CommentComposer(props: {
   readonly environmentId: EnvironmentId;
   readonly task: BoardTask;
@@ -792,9 +796,14 @@ function CommentComposer(props: {
   readonly scroller: RefObject<HTMLDivElement | null>;
 }) {
   const { task, disabled } = props;
-  const [comment, setComment] = useState("");
+  // An unsent comment outlives the sheet: closing it, opening another card or leaving the board
+  // keeps it for when this card opens again.
+  const draftKey = `t3code:board:comment-draft:${props.environmentId}:${task.id}`;
+  const [savedComment, setSavedComment] = useLocalStorage(draftKey, null, CommentDraft);
+  const comment = savedComment ?? "";
+  const setComment = (value: string) => setSavedComment(value.length === 0 ? null : value);
   const [posting, setPosting] = useState(false);
-  const draftFiles = useCommentDraftFiles(props.environmentId);
+  const draftFiles = useCommentDraftFiles(props.environmentId, draftKey);
   const filePicker = useRef<HTMLInputElement>(null);
 
   const postComment = async () => {
