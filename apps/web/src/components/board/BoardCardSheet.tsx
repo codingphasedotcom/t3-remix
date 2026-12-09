@@ -237,6 +237,16 @@ function BoardCardDetail(props: {
                 {task.activeRunKind !== null ? (
                   <RemixChip tone="blue">{ACTIVE_RUN_LABELS[task.activeRunKind]}</RemixChip>
                 ) : null}
+                {parent !== null ? (
+                  <button
+                    type="button"
+                    aria-label={`Open parent task: ${parent.title}`}
+                    onClick={() => props.onOpenCard(parent.id)}
+                    className="max-w-full cursor-pointer truncate rounded-sm text-start text-xs text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:underline"
+                  >
+                    ↳ {parent.title}
+                  </button>
+                ) : null}
               </div>
             }
           />

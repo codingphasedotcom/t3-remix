@@ -274,7 +274,7 @@ function BoardColumnView(props: {
               task={task}
               snapshot={props.snapshot}
               canDrag={props.canDrag}
-              onOpen={() => props.onOpenCard(task.id)}
+              onOpenCard={props.onOpenCard}
             />
           ))
         )}
@@ -287,7 +287,7 @@ function DraggableBoardCard(props: {
   readonly task: BoardTask;
   readonly snapshot: BoardSnapshot;
   readonly canDrag: boolean;
-  readonly onOpen: () => void;
+  readonly onOpenCard: (cardId: BoardTaskId) => void;
 }) {
   // The card face is the focusable button that opens the card; moving cards from the
   // keyboard goes through the Column field in its detail panel.
@@ -317,7 +317,7 @@ function DraggableBoardCard(props: {
       {...draggable.attributes}
       {...draggable.listeners}
     >
-      <BoardCardFace task={props.task} snapshot={props.snapshot} onOpen={props.onOpen} />
+      <BoardCardFace task={props.task} snapshot={props.snapshot} onOpenCard={props.onOpenCard} />
     </div>
   );
 }
@@ -325,7 +325,7 @@ function DraggableBoardCard(props: {
 function BoardCardFace(props: {
   readonly task: BoardTask;
   readonly snapshot: BoardSnapshot;
-  readonly onOpen?: () => void;
+  readonly onOpenCard?: (cardId: BoardTaskId) => void;
   readonly lifted?: boolean;
 }) {
   const { task, snapshot } = props;
@@ -350,9 +350,9 @@ function BoardCardFace(props: {
     <div
       role="button"
       tabIndex={0}
-      onClick={props.onOpen}
+      onClick={() => props.onOpenCard?.(task.id)}
       onKeyDown={(event) => {
-        if (event.key === "Enter") props.onOpen?.();
+        if (event.key === "Enter") props.onOpenCard?.(task.id);
       }}
       data-remix-tone={live ? "blue" : REMIX_COLUMN_TONES[task.status]}
       data-remix-live={live || undefined}
@@ -389,7 +389,22 @@ function BoardCardFace(props: {
         </span>
       </div>
       {parent !== null ? (
-        <span className={cn("-mb-0.5 truncate text-xs", muted)}>↳ {parent.title}</span>
+        <button
+          type="button"
+          aria-label={`Open parent task: ${parent.title}`}
+          // The card face opens this subtask on click and Enter; this opens the parent instead.
+          onClick={(event) => {
+            event.stopPropagation();
+            props.onOpenCard?.(parent.id);
+          }}
+          onKeyDown={(event) => event.stopPropagation()}
+          className={cn(
+            "-mb-0.5 max-w-full cursor-pointer self-start truncate rounded-sm text-start text-xs underline-offset-2 outline-none hover:underline focus-visible:underline",
+            muted,
+          )}
+        >
+          ↳ {parent.title}
+        </button>
       ) : null}
       <span className="line-clamp-3 text-sm leading-snug font-semibold">{task.title}</span>
       {waiting.length > 0 ? (
