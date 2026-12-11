@@ -219,11 +219,8 @@ export class BoardStore extends Context.Service<
     ) => StoreEffect<void>;
     readonly deleteTask: (task: BoardTask) => StoreEffect<void>;
     readonly countOpenSubtasks: (parentId: BoardTaskId) => StoreEffect<number>;
-    /**
-     * Every thread that ran a task in a finished tree: its top-level task is archived, or the
-     * whole tree is done. A finished subtask counts only once its top-level task does.
-     */
-    readonly listFinishedTreeThreadIds: () => StoreEffect<ReadonlySet<ThreadId>>;
+    /** Every thread whose tasks are all done or archived; archiving a task archives its subtasks. */
+    readonly listFinishedTaskThreadIds: () => StoreEffect<ReadonlySet<ThreadId>>;
     /** Each worktree folder a task's threads recorded, which may no longer be on disk. */
     readonly listTaskWorktrees: (
       companyId: BoardCompanyId,
@@ -631,6 +628,7 @@ const decodeRun = Schema.decodeUnknownEffect(BoardRun);
 const decodeSettings = Schema.decodeUnknownEffect(BoardSettings);
 const decodeAgentThread = Schema.decodeUnknownEffect(BoardAgentThread);
 
+// A new worktree is made after its run starts, so the card's thread has the path and the card does not.
 const TASK_COLUMNS = `
   t.task_id,
   t.company_id,
@@ -644,7 +642,12 @@ const TASK_COLUMNS = `
   t.reviewer_agent_id,
   t.parent_task_id,
   t.thread_id,
-  t.worktree_path,
+  COALESCE(
+    (SELECT json_extract(th.payload_json, '$.worktreePath')
+      FROM orchestration_v2_projection_threads th
+      WHERE th.thread_id = t.thread_id AND th.deleted_at IS NULL),
+    t.worktree_path
+  ) AS worktree_path,
   t.branch,
   t.base_ref,
   t.created_by_agent_id,
@@ -1656,25 +1659,13 @@ const make = Effect.gen(function* () {
     return rows.map((row) => ThreadId.make(row.thread_id));
   }, failWith("Could not list the task's threads."));
 
-  const listFinishedTreeThreadIds: BoardStore["Service"]["listFinishedTreeThreadIds"] = () =>
+  const listFinishedTaskThreadIds: BoardStore["Service"]["listFinishedTaskThreadIds"] = () =>
     sql<{ readonly thread_id: string }>`
-      WITH RECURSIVE tree(task_id, root_id) AS (
-        SELECT task_id, task_id FROM board_tasks WHERE parent_task_id IS NULL
-        UNION
-        SELECT child.task_id, tree.root_id
-        FROM board_tasks child JOIN tree ON child.parent_task_id = tree.task_id
-      )
-      SELECT DISTINCT run.thread_id
+      SELECT run.thread_id
       FROM board_runs run
-      JOIN tree ON tree.task_id = run.task_id
-      WHERE NOT EXISTS (
-        SELECT 1 FROM tree member
-        JOIN board_tasks task ON task.task_id = member.task_id
-        JOIN board_tasks root ON root.task_id = member.root_id
-        WHERE member.root_id = tree.root_id
-          AND task.status != 'done'
-          AND root.archived_at IS NULL
-      )
+      JOIN board_tasks task ON task.task_id = run.task_id
+      GROUP BY run.thread_id
+      HAVING MIN(task.status = 'done' OR task.archived_at IS NOT NULL) = 1
     `.pipe(
       Effect.map((rows) => new Set(rows.map((row) => ThreadId.make(row.thread_id)))),
       failWith("Could not list the threads of finished tasks."),
@@ -2425,7 +2416,7 @@ const make = Effect.gen(function* () {
     updateTask,
     setTasksArchived,
     listTaskThreadIds,
-    listFinishedTreeThreadIds,
+    listFinishedTaskThreadIds,
     listTaskWorktrees,
     setTaskThread,
     deleteTask,

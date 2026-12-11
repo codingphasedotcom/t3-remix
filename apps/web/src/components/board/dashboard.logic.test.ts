@@ -275,10 +275,11 @@ describe("worktreeGroups", () => {
     groups.map((group) => ({
       rows: group.rows.map((row) => [row.task.id, row.depth, row.worktrees]),
       worktrees: group.worktrees,
+      ready: group.ready,
       toFinish: group.toFinish,
     }));
 
-  it("groups a subtask's worktree under its main task and counts what is left to finish", () => {
+  it("groups subtasks' worktrees under their main task and waits only on their own tasks", () => {
     expect(
       summary(
         worktreeGroups(
@@ -297,10 +298,10 @@ describe("worktreeGroups", () => {
           ["main", 0, 1],
           ["done-child", 1, 1],
           ["grandchild", 2, 1],
-          ["open-child", 1, 0],
         ],
         worktrees: 2,
-        toFinish: 3,
+        ready: 1,
+        toFinish: 2,
       },
     ]);
   });
@@ -313,11 +314,20 @@ describe("worktreeGroups", () => {
     expect(group?.worktrees).toBe(1);
   });
 
-  it("treats an archived main task as finished even with open subtasks", () => {
+  it("lets a finished subtask's worktree go while its main task is still open", () => {
+    const [group] = worktreeGroups(
+      [card("main", "review", null), subtaskOf("main", "child", "done")],
+      [open("/a", "child")],
+    );
+    expect(group).toMatchObject({ ready: 1, toFinish: 0 });
+  });
+
+  it("treats an archived task as finished even when it never reached Done", () => {
+    const archivedAt = "2026-11-01T00:00:00.000Z";
     const [group] = worktreeGroups(
       [
-        { ...card("main", "done", null), archivedAt: "2026-11-01T00:00:00.000Z" },
-        subtaskOf("main", "child", "backlog"),
+        { ...card("main", "done", null), archivedAt },
+        { ...subtaskOf("main", "child", "backlog"), archivedAt },
       ],
       [open("/a", "child")],
     );
@@ -332,7 +342,7 @@ describe("worktreeGroups", () => {
         subtaskOf("two-left", "other", "todo"),
         card("one-left", "review", null),
       ],
-      [open("/a", "finished"), open("/b", "two-left"), open("/c", "one-left")],
+      [open("/a", "finished"), open("/b", "two-left", "other"), open("/c", "one-left")],
     );
     expect(groups.map((group) => group.rows[0]?.task.id)).toEqual([
       "one-left",

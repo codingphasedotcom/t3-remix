@@ -1238,7 +1238,7 @@ const make = Effect.gen(function* () {
     entries: StorageCleanupReportEntry[],
     trigger: StorageCleanupReport["trigger"],
   ) {
-    const finishedBoardThreads = yield* board.listFinishedTreeThreadIds();
+    const finishedBoardThreads = yield* board.listFinishedTaskThreadIds();
     if (
       finishedBoardThreads.size === 0 &&
       !anyWorktreePolicy(serverSettings, worktreeCleanupEnabled)
@@ -1441,7 +1441,7 @@ const make = Effect.gen(function* () {
       const worktreePaths = [worktreePath, worktreeKey];
       const group = groups.get(worktreeKey) ?? [];
       const deleted = "workspaceRoot" in thread;
-      // Parent and subtask threads, and the subagents they spawned, jointly own a board worktree.
+      // Every board thread in a worktree, and every subagent they spawned, must have finished its tasks.
       const boardTaskFinished =
         !deleted &&
         group.every(

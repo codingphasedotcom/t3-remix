@@ -242,16 +242,21 @@ export interface WorktreeTaskRow {
 }
 
 export interface WorktreeGroup {
-  /** The main task first, then its subtasks in board order. */
+  /** The main task first, then the subtasks that lead to a worktree, in board order. */
   readonly rows: ReadonlyArray<WorktreeTaskRow>;
   readonly worktrees: number;
-  /** How many tasks must reach Done before cleanup can take these worktrees. */
+  /** Worktrees whose tasks are all finished, which the next cleanup can remove. */
+  readonly ready: number;
+  /** How many tasks must reach Done before cleanup can remove the rest. */
   readonly toFinish: number;
 }
 
+// Archiving a task archives its subtasks, so this matches the server's cleanup rule.
+const finishedTask = (task: BoardTask) => task.status === "done" || task.archivedAt !== null;
+
 /**
- * Each main task holding a worktree, with its whole tree: a subtask with no worktree of its own
- * still keeps the rest open. Closest to being cleaned up first, finished groups last.
+ * Each main task holding a worktree, with the subtasks that hold one. A worktree waits only on
+ * the tasks that worked in it. Closest to being cleaned up first, finished groups last.
  */
 export function worktreeGroups(
   tasks: ReadonlyArray<BoardTask>,
@@ -267,28 +272,41 @@ export function worktreeGroups(
     return parent === undefined ? task : mainTaskOf(parent);
   };
   const perTask = new Map<BoardTask["id"], number>();
-  const perMainTask = new Map<BoardTask["id"], number>();
-  const bump = (counts: Map<BoardTask["id"], number>, id: BoardTask["id"]) =>
-    counts.set(id, (counts.get(id) ?? 0) + 1);
+  const perMainTask = new Map<
+    BoardTask["id"],
+    { worktrees: number; ready: number; waitingOn: Set<BoardTask["id"]> }
+  >();
   for (const worktree of worktrees) {
     const owners = worktree.taskIds.flatMap((id) => byId.get(id) ?? []);
-    for (const owner of owners) bump(perTask, owner.id);
+    const unfinished = owners.filter((owner) => !finishedTask(owner));
+    for (const owner of owners) perTask.set(owner.id, (perTask.get(owner.id) ?? 0) + 1);
     for (const mainId of new Set(owners.map((owner) => mainTaskOf(owner).id))) {
-      bump(perMainTask, mainId);
+      const group = perMainTask.get(mainId) ?? { worktrees: 0, ready: 0, waitingOn: new Set() };
+      group.worktrees++;
+      if (unfinished.length === 0) group.ready++;
+      for (const owner of unfinished) group.waitingOn.add(owner.id);
+      perMainTask.set(mainId, group);
     }
   }
-  const rowsUnder = (task: BoardTask, depth: number): ReadonlyArray<WorktreeTaskRow> => [
-    { task, depth, worktrees: perTask.get(task.id) ?? 0 },
-    ...(children.get(task.id) ?? []).flatMap((child) => rowsUnder(child, depth + 1)),
-  ];
+  const rowsUnder = (task: BoardTask, depth: number): ReadonlyArray<WorktreeTaskRow> => {
+    const below = (children.get(task.id) ?? []).flatMap((child) => rowsUnder(child, depth + 1));
+    const worktrees = perTask.get(task.id) ?? 0;
+    return depth === 0 || worktrees > 0 || below.length > 0
+      ? [{ task, depth, worktrees }, ...below]
+      : [];
+  };
   return [...perMainTask]
-    .flatMap(([mainId, count]) => {
+    .flatMap(([mainId, group]) => {
       const main = byId.get(mainId);
       if (main === undefined) return [];
-      const rows = rowsUnder(main, 0);
-      const toFinish =
-        main.archivedAt !== null ? 0 : rows.filter((row) => row.task.status !== "done").length;
-      return [{ rows, worktrees: count, toFinish }];
+      return [
+        {
+          rows: rowsUnder(main, 0),
+          worktrees: group.worktrees,
+          ready: group.ready,
+          toFinish: group.waitingOn.size,
+        },
+      ];
     })
     .toSorted(
       (left, right) =>

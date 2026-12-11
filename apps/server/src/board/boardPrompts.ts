@@ -75,8 +75,8 @@ export interface BoardWorkspace {
   readonly folder: string | null;
   readonly branch: string | null;
   readonly baseRef: string | null;
-  /** The card's own worktree, its parent card's worktree, or the project's checkout. */
-  readonly owner: "card" | "parent" | "project";
+  /** The card's own worktree, or the project's checkout. */
+  readonly owner: "card" | "project";
   /** Other open cards working in the same folder right now. */
   readonly sharedWith: ReadonlyArray<BoardTask>;
 }
@@ -334,7 +334,6 @@ function baseLabel(baseRef: string | null): string {
 
 function workspaceBlock(context: BoardPromptContext, workspace: BoardWorkspace): string {
   const { branch, baseRef, folder } = workspace;
-  const parent = context.ancestors[0];
   const lines = ["## Where you work"];
   if (folder === null) {
     lines.push(
@@ -344,9 +343,7 @@ function workspaceBlock(context: BoardPromptContext, workspace: BoardWorkspace):
     const whose =
       workspace.owner === "card"
         ? "this task's git worktree"
-        : workspace.owner === "parent"
-          ? `the git worktree of your parent task "${parent?.title ?? "parent"}"`
-          : "the project's own checkout, not a worktree";
+        : "the project's own checkout, not a worktree";
     lines.push(`- Folder: ${folder} (${whose}). Run every command there.`);
   }
   if (workspace.owner === "project") {
@@ -356,8 +353,8 @@ function workspaceBlock(context: BoardPromptContext, workspace: BoardWorkspace):
     );
   } else {
     lines.push(
-      `- Branch: ${branch ?? "the worktree's current branch"}${workspace.owner === "parent" ? ", your parent task's branch" : ", made for this task"}.`,
-      `- Base: ${baseLabel(baseRef)}. The branch started from its commit when ${workspace.owner === "parent" ? "your parent task" : "this task"} began.`,
+      `- Branch: ${branch ?? "the worktree's current branch"}, made for this task.`,
+      `- Base: ${baseLabel(baseRef)}. The branch started from its commit when this task began.`,
     );
   }
   const others = workspace.sharedWith.map(
@@ -366,13 +363,7 @@ function workspaceBlock(context: BoardPromptContext, workspace: BoardWorkspace):
   );
   if (workspace.owner === "card") {
     lines.push(
-      "- Shared: no other task works here. Subtasks of this task work in this same folder and branch, so their changes land here.",
-    );
-  } else if (workspace.owner === "parent") {
-    lines.push(
-      others.length > 0
-        ? `- Shared: yes, with your parent task and its other subtasks: ${others.join(", ")}. They may be editing files at the same time. ${SHARED_FOLDER_RULE}`
-        : `- Shared: yes, with your parent task and any other subtasks it gets; none are open right now. ${SHARED_FOLDER_RULE}`,
+      "- Shared: no other task works here. Subtasks of this task get worktrees and branches of their own.",
     );
   } else {
     lines.push(

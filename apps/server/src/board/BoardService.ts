@@ -2501,7 +2501,7 @@ const make = Effect.gen(function* () {
     ))
       .flat()
       .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
-    const folder = task.worktreePath ?? ancestors[0]?.worktreePath ?? null;
+    const folder = task.worktreePath;
     const prerequisites = yield* Effect.forEach(
       task.waitsOnTaskIds.flatMap((id) => allTasks.filter((candidate) => candidate.id === id)),
       (done) =>
@@ -2574,14 +2574,6 @@ const make = Effect.gen(function* () {
   }) {
     const { stored } = input;
     const task = stored.task;
-    const parent = task.parentTaskId === null ? null : yield* store.getTask(task.parentTaskId);
-    const siblings = input.allTasks.filter(
-      (other) =>
-        task.parentTaskId !== null &&
-        other.parentTaskId === task.parentTaskId &&
-        other.id !== task.id &&
-        other.status !== "done",
-    );
     const projectFolder = Effect.fn("BoardService.projectFolder")(function* () {
       const project = yield* projects
         .getById(task.projectId)
@@ -2604,40 +2596,19 @@ const make = Effect.gen(function* () {
 
     // Rework continues in the folder the card already has.
     if (task.threadId !== null) {
-      const owner =
-        task.worktreePath === null
-          ? "project"
-          : parent !== null && parent.task.worktreePath === task.worktreePath
-            ? "parent"
-            : "card";
       const prompt: BoardWorkspace =
-        owner === "project"
+        task.worktreePath === null
           ? yield* inProjectCheckout()
           : {
               folder: task.worktreePath,
               branch: stored.branch,
               baseRef: stored.baseRef,
-              owner,
-              sharedWith: owner === "parent" ? siblings : [],
+              owner: "card",
+              sharedWith: [],
             };
       return { strategy: null, prompt, branch: stored.branch, baseRef: stored.baseRef };
     }
-    // Subtasks work in their parent card's worktree, so the parent's branch ends up holding
-    // the combined result for whoever finishes the parent.
-    if (parent !== null && parent.task.worktreePath !== null) {
-      return {
-        strategy: { type: "existing_worktree", worktreePath: parent.task.worktreePath } as const,
-        prompt: {
-          folder: parent.task.worktreePath,
-          branch: parent.branch,
-          baseRef: parent.baseRef,
-          owner: "parent",
-          sharedWith: siblings,
-        } satisfies BoardWorkspace,
-        branch: parent.branch,
-        baseRef: parent.baseRef,
-      };
-    }
+    // Subtasks get worktrees of their own too, so parallel subtasks never edit one checkout.
     if (yield* worktreeAvailable(task, input.settings)) {
       // Naming the branch up front lets the prompt state it, and keeps it from being renamed
       // under the agent.

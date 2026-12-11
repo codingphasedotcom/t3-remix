@@ -54,7 +54,7 @@ export function WorktreesView(props: {
           icon={<FolderGit2Icon />}
           tone="purple"
           title={<RemixTitle>Open worktrees</RemixTitle>}
-          description="A worktree is removed at the next cleanup once its main task and every subtask are Done, or the main task is archived."
+          description="A worktree is removed at the next cleanup once every task that worked in it is Done or archived."
           actions={
             <RemixButton onClick={props.onBack}>
               <ArrowLeftIcon />
@@ -131,6 +131,7 @@ function WorktreeSection(props: {
           <li key={group.rows[0]?.task.id} className={cn(REMIX_CARD, "gap-0 p-2")}>
             <span className="px-2 py-1 text-xs text-(--remix-text-muted)">
               {plural(group.worktrees, "worktree")}
+              {group.toFinish > 0 && group.ready > 0 ? ` · ${group.ready} ready` : ""}
               {group.toFinish > 0 ? ` · ${plural(group.toFinish, "task")} to finish` : ""}
             </span>
             {group.rows.map((row) => (

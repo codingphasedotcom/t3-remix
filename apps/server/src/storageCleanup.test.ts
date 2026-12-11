@@ -389,7 +389,7 @@ const cleanupFixture = (
     const activated = yield* Deferred.make<void>();
     const context = yield* Layer.build(StorageCleanup.layer).pipe(
       Effect.provideService(BoardStore.BoardStore, {
-        listFinishedTreeThreadIds: () => Effect.sync(() => finishedBoardThreads),
+        listFinishedTaskThreadIds: () => Effect.sync(() => finishedBoardThreads),
       } as unknown as BoardStore.BoardStore["Service"]),
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
         ...git,

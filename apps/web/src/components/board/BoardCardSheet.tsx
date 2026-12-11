@@ -147,9 +147,7 @@ function BoardCardDetail(props: {
   const subtasks = snapshot.tasks.filter((candidate) => candidate.parentTaskId === task.id);
   const neededBy = snapshot.tasks.filter((candidate) => candidate.waitsOnTaskIds.includes(task.id));
   const waiting = boardTaskWaitingOn(task, snapshot.tasks);
-  // A subtask in its parent's worktree works on the parent's branch, which ships with the parent.
-  const ownsBranch =
-    branchLink !== null && task.worktreePath !== null && parent?.worktreePath !== task.worktreePath;
+  const ownsBranch = branchLink !== null && task.worktreePath !== null;
   const disabled = !props.canOperate;
 
   const update = (patch: {

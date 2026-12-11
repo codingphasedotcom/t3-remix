@@ -115,9 +115,9 @@ leaves everything as it was.
 - A task in **To do** with an assignee starts that agent in a new thread, once every task it
   waits on is done. New tasks go to the CEO unless you pick someone else.
 - A manager splits its task into subtasks for its reports and moves its own task to
-  **Blocked**. Subtasks work in the parent task's worktree, so the parent's branch collects
-  the whole result. When every subtask is done, the parent returns to **To do** and the
-  manager continues.
+  **Blocked**. Each subtask works in a worktree and branch of its own, so subtasks running at
+  the same time never edit the same files. When every subtask is done, the parent returns to
+  **To do** and the manager continues.
 - Work a manager delegates comes back to that manager for review: **Done** approves it;
   **To do** sends it back with requested changes, and the employee continues in its own
   thread.
@@ -172,14 +172,13 @@ waiting. **Start agent** stays off while a task waits.
 
 The agent that starts is told what came before: each task it waited on, with its branch and the last
 summary its agent left. Work a task did in its own worktree is only in the next task's folder once
-it is merged, so the agent merges that branch into its own when it needs it. Subtasks of one task
-share its worktree, so a subtask that waits on another already has its work. Managers set these up
+it is merged, so the agent merges that branch into its own when it needs it. Managers set these up
 themselves when they split work into steps that build on each other.
 
 ## Ship finished work
 
 A task with a branch of its own shows **Ship** once it is in **Review** or **Done** and no agent
-is working in its worktree. Subtasks share their parent's branch, so they ship with the parent.
+is working in its worktree.
 
 - **Open pull request** commits anything the agents left uncommitted, pushes the branch, and opens
   a pull request, the same way the git button in a chat does. Its status stays current under
@@ -282,8 +281,8 @@ With at least five reviews, it suggests **Try cheaper** when almost nothing is s
 stronger** when much of it is. A failed run opens its thread, and leaves the list once that thread runs again, from the
 board or from the thread itself, or once it settles.
 
-**Open worktrees** counts the company's task worktrees still on disk. Select it to see each main
-task and its subtasks, and which ones have to reach Done before those worktrees can be removed.
+**Open worktrees** counts the company's task worktrees still on disk. Select it to see which
+tasks hold them, and which tasks have to reach Done before their worktrees can be removed.
 
 Tokens are counted from each employee's board threads and credited to the model that thread ran.
 A running agent's tokens appear when its run ends. Days start at midnight in your time zone.
@@ -307,11 +306,11 @@ several projects can switch between them. Open any task from any view.
 The board's settings menu controls:
 
 - **Auto-run agents**: turn off to start tasks only with **Start agent** on a task.
-- **Worktree per task**: each top-level task gets its own worktree on a `board/<task>` branch
-  from the project's current `HEAD`. Turn off to let agents share the project checkout.
-  Once a task and all its subtasks are done, or the task is archived, the next cleanup removes
-  their worktrees. Branches stay, worktrees with uncommitted work are kept, and reopening the task
-  recreates its checkout.
+- **Worktree per task**: each task, subtasks included, gets its own worktree on a `board/<task>`
+  branch from the project's current `HEAD`. Turn off to let agents share the project checkout.
+  Once every task that worked in a worktree is done or archived, the next cleanup removes it,
+  without waiting for the rest of the task's subtasks. Branches stay, worktrees with uncommitted
+  work are kept, and reopening the task recreates its checkout.
 - **Agents at once**: how many tasks can run at the same time. Ready tasks wait for a slot.
 
 ## Company style

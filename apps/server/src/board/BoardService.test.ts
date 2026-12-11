@@ -390,7 +390,7 @@ it.effect("a manager's delegated task runs, then comes back to that manager for 
       assert.isTrue(isBoardError(refused));
       assert.include(refused.message, "within your reporting line");
 
-      // The engineer works in the CTO's worktree, so the parent branch collects the work.
+      // The engineer gets a worktree of its own instead of editing the CTO's.
       const working = yield* boardWhere(
         board,
         company.id,
@@ -399,10 +399,7 @@ it.effect("a manager's delegated task runs, then comes back to that manager for 
       const engineerLaunch = (yield* Ref.get(harness.launches)).find(
         (launch) => launch.threadId === threadOf(working, subtask.id),
       );
-      assert.deepEqual(engineerLaunch?.workspaceStrategy, {
-        type: "existing_worktree",
-        worktreePath: `/worktrees/${String(leadThread)}`,
-      });
+      assert.equal(engineerLaunch?.workspaceStrategy.type, "worktree");
 
       // The CTO parks its own task while the subtask is worked, and its turn ends.
       const finish = finishRun(harness);
@@ -492,7 +489,7 @@ it.effect("tells every agent which folder, branch, and base it works in", () =>
         "- Not here: work from other tasks that has not been merged into main.",
       );
 
-      // A subtask works in its parent's worktree and branch, alongside its siblings.
+      // A subtask gets a worktree and branch of its own, even while its parent has one.
       const asLead = { kind: "agent", threadId: leadLaunch.threadId as ThreadId } as const;
       yield* board.createTask(
         {
@@ -513,16 +510,18 @@ it.effect("tells every agent which folder, branch, and base it works in", () =>
         },
         asLead,
       );
-      const subtaskPrompt = (yield* launchFor(subtask.id)).initialMessage?.text ?? "";
-      assert.include(
-        subtaskPrompt,
-        `- Folder: /worktrees/${String(leadLaunch.threadId)} (the git worktree of your parent task "Build checkout").`,
-      );
-      assert.include(subtaskPrompt, `- Branch: ${branch}, your parent task's branch.`);
+      const subtaskLaunch = yield* launchFor(subtask.id);
+      const subtaskStrategy = subtaskLaunch.workspaceStrategy;
+      assert.equal(subtaskStrategy.type, "worktree");
+      const subtaskBranch = subtaskStrategy.type === "worktree" ? subtaskStrategy.branch : "";
+      assert.match(subtaskBranch ?? "", /^board\/payment-form-[0-9a-f]{8}$/);
+      const subtaskPrompt = subtaskLaunch.initialMessage?.text ?? "";
+      assert.include(subtaskPrompt, "- Folder: a new git worktree made for this task.");
+      assert.include(subtaskPrompt, `- Branch: ${subtaskBranch}, made for this task.`);
       assert.include(subtaskPrompt, "- Base: main.");
       assert.include(
         subtaskPrompt,
-        '- Shared: yes, with your parent task and its other subtasks: "Receipts" (Engineer, Ideas).',
+        "- Shared: no other task works here. Subtasks of this task get worktrees and branches of their own.",
       );
       assert.include(subtaskPrompt, "merged into main");
 
@@ -1647,7 +1646,7 @@ it.effect("archiving a finished task hides it with its subtasks and settles its 
         "completed",
       );
       const finishedThreads = store
-        .listFinishedTreeThreadIds()
+        .listFinishedTaskThreadIds()
         .pipe(Effect.map((ids) => [...ids].toSorted()));
       const bothThreads = [threadId, subtaskThread].toSorted();
       const archive = (id: BoardTaskId, archived: boolean) =>
@@ -1657,10 +1656,11 @@ it.effect("archiving a finished task hides it with its subtasks and settles its 
         return tasks.find((candidate) => candidate.id === id)?.archivedAt ?? null;
       });
 
-      // A finished subtask's worktree waits for its main task.
+      // A finished subtask's thread is finished without waiting for its open main task.
       yield* board.updateTask({ id: subtask.id, status: "done" }, user);
-      assert.deepEqual(yield* finishedThreads, []);
+      assert.deepEqual(yield* finishedThreads, [subtaskThread]);
       yield* board.updateTask({ id: subtask.id, status: "backlog" }, user);
+      assert.deepEqual(yield* finishedThreads, []);
 
       const unfinished = yield* archive(task!.id, true).pipe(Effect.flip);
       assert.include(unfinished.message, "Only finished tasks");
@@ -1669,13 +1669,13 @@ it.effect("archiving a finished task hides it with its subtasks and settles its 
       yield* archive(subtask.id, true);
       assert.isNotNull(yield* archivedAt(subtask.id));
       assert.isNull(yield* archivedAt(task!.id));
-      // Archiving only the subtask leaves the worktree it shares with its open main task.
-      assert.deepEqual(yield* finishedThreads, []);
+      assert.deepEqual(yield* finishedThreads, [subtaskThread]);
       yield* archive(subtask.id, false);
       assert.isNull(yield* archivedAt(subtask.id));
       yield* board.updateTask({ id: subtask.id, status: "backlog" }, user);
+      // A main task's thread does not wait for its open subtask either.
       yield* board.updateTask({ id: task!.id, status: "done" }, user);
-      assert.deepEqual(yield* finishedThreads, []);
+      assert.deepEqual(yield* finishedThreads, [threadId]);
       yield* board.updateTask({ id: subtask.id, status: "done" }, user);
       assert.deepEqual(yield* finishedThreads, bothThreads);
 
@@ -1716,7 +1716,7 @@ it.effect("archiving a finished task hides it with its subtasks and settles its 
       assert.isNull(yield* archivedAt(task!.id));
       assert.isNull(yield* archivedAt(subtask.id));
       yield* board.updateTask({ id: subtask.id, status: "backlog" }, user);
-      assert.deepEqual(yield* finishedThreads, []);
+      assert.deepEqual(yield* finishedThreads, [threadId]);
       yield* board.updateTask({ id: subtask.id, status: "done" }, user);
       assert.deepEqual(yield* finishedThreads, bothThreads);
 
@@ -1724,7 +1724,7 @@ it.effect("archiving a finished task hides it with its subtasks and settles its 
       yield* archive(task!.id, true);
       yield* board.updateTask({ id: task!.id, status: "review" }, user);
       assert.isNull(yield* archivedAt(task!.id));
-      assert.deepEqual(yield* finishedThreads, []);
+      assert.deepEqual(yield* finishedThreads, [subtaskThread]);
     }).pipe(Effect.provide(harness.layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
@@ -1791,6 +1791,57 @@ it.effect("lists only worktrees still on disk and notices when cleanup removes o
       assert.deepEqual(afterCleanup.worktrees, [
         { worktreePath: "/worktrees/subtask", taskIds: [subtask.id] },
       ]);
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a card reports the worktree its thread makes after the launch returns", () =>
+  Effect.gen(function* () {
+    const harness = yield* makeHarness;
+    yield* Effect.gen(function* () {
+      const board = yield* BoardService.BoardService;
+      const store = yield* BoardStore.BoardStore;
+      const sql = yield* SqlClient.SqlClient;
+      const { company } = yield* createCompany(board);
+      const task = yield* board.createTask(
+        { companyId: company.id, title: "Ship login", status: "backlog" },
+        user,
+      );
+      const threadId = ThreadId.make("card-thread");
+      // A real launch returns before git makes the worktree, so the card records no folder.
+      yield* store.setTaskThread(task.id, threadId, {
+        worktreePath: null,
+        branch: "board/ship-login",
+        baseRef: "main",
+      });
+      const worktreeOf = Effect.fn("test.worktreeOf")(function* () {
+        return (yield* store.getTask(task.id))?.task.worktreePath ?? null;
+      });
+      assert.isNull(yield* worktreeOf());
+
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, payload_json
+        )
+        VALUES (
+          ${threadId}, ${projectId}, 'Work', 'claude', 'full-access', 'default',
+          ${task.createdAt}, ${task.createdAt},
+          ${JSON.stringify({ worktreePath: "/worktrees/ship-login" })}
+        )
+      `;
+      assert.equal(yield* worktreeOf(), "/worktrees/ship-login");
+      const { tasks } = yield* board.snapshot(company.id);
+      assert.equal(
+        tasks.find((candidate) => candidate.id === task.id)?.worktreePath,
+        "/worktrees/ship-login",
+      );
+
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads SET deleted_at = ${task.createdAt}
+        WHERE thread_id = ${threadId}
+      `;
+      assert.isNull(yield* worktreeOf());
     }).pipe(Effect.provide(harness.layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
